@@ -1,59 +1,82 @@
 // ============================================================================
-// Project Memory — Extension Entry Point
-// ============================================================================
-// Activates the extension:
-// 1. Creates core services (MetadataStore, ProjectIndex, DependencyGraph)
-// 2. Registers sidebar views
-// 3. Registers commands
-// 4. Loads existing analysis data if available
+// Orchid — VS Code Extension Entry Point
 // ============================================================================
 
 import * as vscode from 'vscode';
-import { MetadataStore } from './knowledge/metadataStore';
-import { ProjectIndex } from './knowledge/projectIndex';
-import { DependencyGraph } from './graph/dependencyGraph';
-import { RepositoryAnalyzer } from './analyzer/repositoryAnalyzer';
-import { SidebarProvider } from './ui/sidebarProvider';
-import { ComponentTreeProvider } from './ui/componentTreeProvider';
-import { registerCommands } from './ui/commands';
-import { ChatParticipant } from './ai/chatParticipant';
-import { SemanticIndexer } from './knowledge/semanticIndexer';
+import { ProjectIndex } from './core/knowledge/projectIndex';
+import { DependencyGraph } from './core/graph/dependencyGraph';
+import { ConfigService } from './adapters/vscode/configService';
+import { MetadataStore } from './adapters/vscode/metadataStore';
+import { RepositoryAnalyzer } from './adapters/vscode/repositoryAnalyzer';
+import { SidebarProvider } from './adapters/vscode/sidebarProvider';
+import { ComponentTreeProvider } from './adapters/vscode/componentTreeProvider';
+import { GraphWebviewProvider } from './adapters/vscode/graphWebviewProvider';
+import { registerCommands } from './adapters/vscode/commands';
+import { ChatParticipant } from './adapters/vscode/chatParticipant';
+import { SemanticIndexer } from './adapters/vscode/semanticIndexer';
+import { ByokClient } from './adapters/vscode/byokClient';
+import { LicenseManager } from './adapters/vscode/licenseManager';
 
-/**
- * Extension activation.
- */
 export function activate(context: vscode.ExtensionContext): void {
-  console.log('Project Memory: Activating...');
+  const outputChannel = vscode.window.createOutputChannel('Orchid');
+  context.subscriptions.push(outputChannel);
+  outputChannel.appendLine('Orchid: Activating...');
 
-  // ── Get workspace root ──────────────────────────────────────────────
   const workspaceFolders = vscode.workspace.workspaceFolders;
-  const workspaceRoot = workspaceFolders?.[0]?.uri;
+  const primaryFolder = workspaceFolders?.[0];
 
-  // ── Create core services ────────────────────────────────────────────
-  const metadataStore = workspaceRoot
-    ? new MetadataStore(workspaceRoot)
-    : new MetadataStore(context.globalStorageUri);
+  const configService = new ConfigService(context);
+  const initialConfig = configService.getConfig();
+
+  const extensionStorage = context.storageUri ?? context.globalStorageUri;
+  const metadataStore = new MetadataStore(
+    extensionStorage,
+    primaryFolder?.uri,
+    initialConfig.storage.mode
+  );
+
+  context.subscriptions.push(
+    configService.onDidChange((updated) => {
+      metadataStore.setMode(updated.storage.mode);
+    })
+  );
 
   const projectIndex = new ProjectIndex();
   const graph = new DependencyGraph();
 
-  // ── Create UI providers ─────────────────────────────────────────────
-  const sidebarProvider = new SidebarProvider(context.extensionUri);
-  const componentTreeProvider = new ComponentTreeProvider();
+  const byokClient = new ByokClient(context.secrets);
+  const licenseManager = new LicenseManager(context);
 
-  // ── Create Semantic Indexer ─────────────────────────────────────────
-  const semanticIndexer = new SemanticIndexer(metadataStore, sidebarProvider);
+  const sidebarProvider = new SidebarProvider(context.extensionUri);
+  sidebarProvider.setLicenseStatus(licenseManager.getStatus());
+  context.subscriptions.push(
+    licenseManager.onDidChange((status) => sidebarProvider.setLicenseStatus(status))
+  );
+
+  const componentTreeProvider = new ComponentTreeProvider();
+  const graphWebviewProvider = new GraphWebviewProvider(
+    context.extensionUri,
+    projectIndex,
+    graph,
+    configService
+  );
+
+  const semanticIndexer = new SemanticIndexer(
+    metadataStore,
+    configService,
+    outputChannel,
+    sidebarProvider,
+    byokClient
+  );
 
   const analyzer = new RepositoryAnalyzer(
     metadataStore,
     projectIndex,
     graph,
+    configService,
     semanticIndexer
   );
 
-
-
-  // Register the sidebar webview
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       SidebarProvider.viewType,
@@ -61,18 +84,21 @@ export function activate(context: vscode.ExtensionContext): void {
     )
   );
 
-  // Register the component tree view
-  const treeView = vscode.window.createTreeView('projectMemory.components', {
+  const treeView = vscode.window.createTreeView('orchid.components', {
     treeDataProvider: componentTreeProvider,
     showCollapseAll: true,
   });
   context.subscriptions.push(treeView);
 
-  // ── Register AI Participant ─────────────────────────────────────────
-  const chatParticipant = new ChatParticipant(projectIndex, graph);
+  const chatParticipant = new ChatParticipant(
+    projectIndex,
+    graph,
+    configService,
+    outputChannel,
+    byokClient
+  );
   chatParticipant.register(context);
 
-  // ── Register commands ───────────────────────────────────────────────
   registerCommands(
     context,
     analyzer,
@@ -80,70 +106,84 @@ export function activate(context: vscode.ExtensionContext): void {
     projectIndex,
     graph,
     sidebarProvider,
-    componentTreeProvider
+    componentTreeProvider,
+    semanticIndexer,
+    graphWebviewProvider,
+    configService,
+    byokClient,
+    licenseManager
   );
 
-  // ── Load existing data ──────────────────────────────────────────────
-  if (workspaceRoot) {
-    loadExistingData(
+  if (primaryFolder) {
+    void loadExistingData(
       analyzer,
       metadataStore,
       projectIndex,
-      graph,
       sidebarProvider,
       componentTreeProvider,
-      workspaceFolders![0]
+      primaryFolder,
+      outputChannel
     );
   }
 
-  // ── Auto-Reindex on Save ────────────────────────────────────────────
+  // ── Debounced Auto-Reindex on Save (multi-root safe & cancellable) ─────
   let reindexTimeout: NodeJS.Timeout | undefined;
+  let activeReindexCts: vscode.CancellationTokenSource | undefined;
+
+  context.subscriptions.push({
+    dispose: () => {
+      if (reindexTimeout) clearTimeout(reindexTimeout);
+      activeReindexCts?.dispose();
+    },
+  });
+
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      // Only react to file saves within the workspace
-      if (!workspaceRoot || !doc.uri.fsPath.startsWith(workspaceRoot.fsPath)) {
-        return;
-      }
-      
-      // Debounce reindexing
-      if (reindexTimeout) {
-        clearTimeout(reindexTimeout);
-      }
-      
+      const cfg = configService.getConfig().analysis;
+      if (!cfg.autoReindexOnSave) return;
+
+      const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+      if (!folder) return;
+
+      if (reindexTimeout) clearTimeout(reindexTimeout);
+      activeReindexCts?.cancel();
+      activeReindexCts?.dispose();
+
       reindexTimeout = setTimeout(async () => {
+        activeReindexCts = new vscode.CancellationTokenSource();
         try {
-          const folder = workspaceFolders![0];
-          const result = await analyzer.incrementalReindex(folder, new vscode.CancellationTokenSource().token);
-          
+          const result = await analyzer.incrementalReindex(
+            folder,
+            activeReindexCts.token
+          );
           if (result.updated > 0 || result.removed > 0) {
-            // Update UI if things changed
             const projectMeta = await metadataStore.loadProjectMetadata();
             if (projectMeta) {
               sidebarProvider.setProjectMetadata(projectMeta);
             }
-            componentTreeProvider.refresh();
+            componentTreeProvider.setProjectIndex(projectIndex, folder.uri.fsPath);
+            graphWebviewProvider.refresh();
           }
         } catch (err) {
-          console.error('Project Memory: Auto-reindex failed', err);
+          outputChannel.appendLine(
+            `Orchid: Auto-reindex failed — ${err instanceof Error ? err.message : String(err)}`
+          );
         }
-      }, 1000); // 1s debounce
+      }, Math.max(100, cfg.reindexDebounceMs));
     })
   );
 
-  console.log('Project Memory: Activated successfully.');
+  outputChannel.appendLine('Orchid: Activated.');
 }
 
-/**
- * Attempts to load existing analysis data on activation.
- */
 async function loadExistingData(
   analyzer: RepositoryAnalyzer,
   metadataStore: MetadataStore,
   projectIndex: ProjectIndex,
-  graph: DependencyGraph,
   sidebarProvider: SidebarProvider,
   componentTreeProvider: ComponentTreeProvider,
-  workspaceFolder: vscode.WorkspaceFolder
+  workspaceFolder: vscode.WorkspaceFolder,
+  outputChannel: vscode.OutputChannel
 ): Promise<void> {
   try {
     const loaded = await analyzer.loadExistingData();
@@ -155,23 +195,18 @@ async function loadExistingData(
           projectIndex,
           workspaceFolder.uri.fsPath
         );
-        console.log(
-          `Project Memory: Loaded existing data — ` +
-            `${projectMeta.totalFiles} files, ` +
-            `${projectMeta.totalSymbols} symbols`
+        outputChannel.appendLine(
+          `Orchid: Loaded cached index (${projectMeta.totalFiles} files, ${projectMeta.totalSymbols} symbols).`
         );
       }
-    } else {
-      console.log('Project Memory: No existing data found.');
     }
   } catch (err) {
-    console.error('Project Memory: Failed to load existing data:', err);
+    outputChannel.appendLine(
+      `Orchid: Failed to load cached index — ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
-/**
- * Extension deactivation.
- */
 export function deactivate(): void {
-  console.log('Project Memory: Deactivated.');
+  // Handled via context.subscriptions disposables
 }

@@ -1,25 +1,33 @@
 {
   "name": "orchid",
   "displayName": "Orchid",
-  "description": "AI Context Optimization — Analyze once, store intelligence, retrieve selectively.",
-  "version": "0.1.0",
+  "description": "Local AST dependency graph, blast-radius auditor, smart context packager, and local MCP server for AI coding workflows.",
+  "version": "0.3.0",
   "publisher": "orchid-dev",
+  "license": "MIT",
+  "icon": "resources/icon.png",
   "engines": {
     "vscode": "^1.95.0"
   },
   "categories": [
     "Programming Languages",
+    "AI",
     "Other"
   ],
   "keywords": [
     "ai",
-    "copilot",
+    "mcp",
     "context",
-    "memory",
-    "project",
-    "analysis",
-    "dependency",
-    "graph"
+    "codebase",
+    "ast",
+    "dependency-graph",
+    "architecture",
+    "blast-radius",
+    "python",
+    "typescript",
+    "go",
+    "rust",
+    "java"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -28,62 +36,114 @@
   "contributes": {
     "commands": [
       {
-        "command": "projectMemory.analyzeProject",
-        "title": "Orchid: Analyze Project",
+        "command": "orchid.openStudio",
+        "title": "Open Architecture Studio",
+        "category": "Orchid",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "orchid.copySmartContext",
+        "title": "Copy Smart Context Pack",
+        "category": "Orchid",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "orchid.copyFileContext",
+        "title": "Orchid: Copy File Dependency Context",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "orchid.copyMcpConfig",
+        "title": "Copy Local MCP Server Config",
+        "category": "Orchid",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "orchid.analyzeProject",
+        "title": "Analyze Project",
+        "category": "Orchid",
         "icon": "$(search-refresh)"
       },
       {
-        "command": "projectMemory.reindexChanged",
-        "title": "Orchid: Reindex Changed Files",
+        "command": "orchid.reindexChanged",
+        "title": "Reindex Changed Files",
+        "category": "Orchid",
         "icon": "$(refresh)"
       },
       {
-        "command": "projectMemory.clearCache",
-        "title": "Orchid: Clear Cache",
+        "command": "orchid.enrichWithAI",
+        "title": "Enrich Summaries with AI",
+        "category": "Orchid",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "orchid.setByokApiKey",
+        "title": "Set BYOK API Key",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.clearByokApiKey",
+        "title": "Clear BYOK API Key",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.activateLicense",
+        "title": "Activate Pro License",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.deactivateLicense",
+        "title": "Deactivate Pro License",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.clearCache",
+        "title": "Clear Index",
+        "category": "Orchid",
         "icon": "$(trash)"
       },
       {
-        "command": "projectMemory.copyLastTokenReport",
-        "title": "Orchid: Copy Last Token Report",
-        "category": "Orchid"
-      },
-
-      {
-        "command": "projectMemory.search",
-        "title": "Orchid: Search Symbols",
+        "command": "orchid.copyLastTokenReport",
+        "title": "Copy Last Context Report",
         "category": "Orchid"
       },
       {
-        "command": "projectMemory.showOverview",
-        "title": "Orchid: Show Project Overview"
+        "command": "orchid.search",
+        "title": "Search Symbols",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.showOverview",
+        "title": "Show Project Overview",
+        "category": "Orchid"
       }
     ],
     "chatParticipants": [
       {
         "id": "orchid.participant",
         "name": "orchid",
-        "description": "Ask questions about your codebase using Orchid context",
+        "description": "Ask questions or make targeted edits using Orchid's project graph",
         "isSticky": true
       }
     ],
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "project-memory",
+          "id": "orchid",
           "title": "Orchid",
           "icon": "resources/icon.svg"
         }
       ]
     },
     "views": {
-      "project-memory": [
+      "orchid": [
         {
-          "id": "projectMemory.overview",
+          "id": "orchid.overview",
           "name": "Project Overview",
           "type": "webview"
         },
         {
-          "id": "projectMemory.components",
+          "id": "orchid.components",
           "name": "Components"
         }
       ]
@@ -91,35 +151,247 @@
     "menus": {
       "view/title": [
         {
-          "command": "projectMemory.analyzeProject",
-          "when": "view == projectMemory.components",
+          "command": "orchid.openStudio",
+          "when": "view == orchid.components",
           "group": "navigation"
         },
         {
-          "command": "projectMemory.reindexChanged",
-          "when": "view == projectMemory.components",
+          "command": "orchid.analyzeProject",
+          "when": "view == orchid.components",
+          "group": "navigation"
+        },
+        {
+          "command": "orchid.reindexChanged",
+          "when": "view == orchid.components",
           "group": "navigation"
         }
+      ],
+      "explorer/context": [
+        {
+          "command": "orchid.copyFileContext",
+          "group": "7_orchid@1"
+        }
       ]
+    },
+    "configuration": {
+      "title": "Orchid",
+      "properties": {
+        "orchid.storage.mode": {
+          "type": "string",
+          "enum": ["extension", "workspace"],
+          "default": "extension",
+          "description": "Where Orchid stores indexed project metadata: VS Code extension storage (keeps git clean) or .orchid/ inside the workspace."
+        },
+        "orchid.analysis.autoReindexOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically incrementally reindex changed files on save."
+        },
+        "orchid.analysis.reindexDebounceMs": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 100,
+          "description": "Debounce interval in milliseconds before auto-reindexing after file save."
+        },
+        "orchid.analysis.batchSize": {
+          "type": "number",
+          "default": 50,
+          "minimum": 1,
+          "description": "Number of files parsed concurrently per batch during full analysis."
+        },
+        "orchid.analysis.respectGitignore": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically apply patterns from workspace .gitignore and .orchidignore files."
+        },
+        "orchid.analysis.excludeDirectories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Directory names excluded from scanning."
+        },
+        "orchid.analysis.excludeFilePatterns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "File glob patterns excluded from scanning."
+        },
+        "orchid.analysis.ignoredCalls": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Optional extra function/method call names to suppress from architectural summaries."
+        },
+        "orchid.analysis.callFrequencyThreshold": {
+          "type": "number",
+          "default": 0.45,
+          "minimum": 0.05,
+          "maximum": 1,
+          "description": "Dynamic IDF frequency threshold (0.05-1.0) above which external/unresolved calls are treated as boilerplate."
+        },
+        "orchid.analysis.maxEffectsPerSymbol": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 30,
+          "description": "Maximum number of outgoing calls included per symbol in compressed context."
+        },
+        "orchid.analysis.customComponentRules": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": { "type": "string" },
+              "type": { "type": "string" }
+            },
+            "required": ["pattern", "type"]
+          },
+          "description": "Custom regex path rules mapping files to component types."
+        },
+        "orchid.ai.provider": {
+          "type": "string",
+          "enum": ["auto", "vscode-lm", "openai-compatible", "anthropic", "gemini"],
+          "default": "auto",
+          "description": "AI provider backend for @orchid and AI enrichment. 'auto' prefers VS Code LM and falls back to BYOK."
+        },
+        "orchid.ai.byok.baseUrl": {
+          "type": "string",
+          "default": "https://api.openai.com/v1",
+          "description": "Base URL for OpenAI-compatible BYOK providers (OpenAI, OpenRouter, Groq, local Ollama)."
+        },
+        "orchid.ai.byok.model": {
+          "type": "string",
+          "default": "gpt-4o-mini",
+          "description": "Model name used for BYOK requests."
+        },
+        "orchid.ai.semanticIndexing.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically enrich missing file/symbol summaries using a language model after indexing."
+        },
+        "orchid.ai.semanticIndexing.throttleMs": {
+          "type": "number",
+          "default": 350,
+          "minimum": 0,
+          "description": "Delay in milliseconds between background AI summary requests."
+        },
+        "orchid.ai.semanticIndexing.maxSnippetLines": {
+          "type": "number",
+          "default": 45,
+          "minimum": 5,
+          "description": "Maximum source lines sent per symbol during AI summarization."
+        },
+        "orchid.ai.preferredModelId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional preferred language model id/family/name for @orchid."
+        },
+        "orchid.ai.preferredVendor": {
+          "type": "string",
+          "default": "",
+          "description": "Optional language model vendor filter (leave blank to discover all available models)."
+        },
+        "orchid.ai.maxContextTokens": {
+          "type": "number",
+          "default": 8000,
+          "minimum": 1000,
+          "description": "Maximum compressed context token ceiling passed to language models."
+        },
+        "orchid.ai.contextBudgetRatio": {
+          "type": "number",
+          "default": 0.35,
+          "minimum": 0.05,
+          "maximum": 0.85,
+          "description": "Fraction of the selected model's input token window allocated to Orchid context."
+        },
+        "orchid.ai.maxEditIterations": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Maximum agentic tool-call turns allowed per @orchid chat request."
+        },
+        "orchid.ai.autoShowDebugOutput": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically reveal the Orchid output panel on every @orchid chat request."
+        },
+        "orchid.ai.modelTierRules": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": { "type": "string" },
+              "tier": { "type": "string", "enum": ["heavy", "medium", "light"] }
+            },
+            "required": ["pattern", "tier"]
+          },
+          "description": "Custom regex rules assigning discovered language models to capability tiers."
+        },
+        "orchid.retrieval.maxResults": {
+          "type": "number",
+          "default": 50,
+          "minimum": 5,
+          "maximum": 200,
+          "description": "Maximum ranked candidates passed to the context compressor."
+        },
+        "orchid.retrieval.enableDynamicCooccurrence": {
+          "type": "boolean",
+          "default": true,
+          "description": "Learn project-specific term co-occurrence dynamically from indexed symbols."
+        },
+        "orchid.retrieval.customSynonyms": {
+          "type": "object",
+          "default": {},
+          "description": "Custom keyword synonym map for domain-specific abbreviations."
+        },
+        "orchid.retrieval.traceMaxDepth": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 12,
+          "description": "Maximum hop depth for TRACE path discovery in the dependency graph."
+        },
+        "orchid.license.provider": {
+          "type": "string",
+          "enum": ["lemonsqueezy", "gumroad", "custom"],
+          "default": "lemonsqueezy",
+          "description": "License validation backend for Orchid Pro."
+        },
+        "orchid.license.productId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional product ID verified against the licensing provider."
+        },
+        "orchid.license.verificationUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom REST endpoint URL for license key validation."
+        }
+      }
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run build",
-    "build": "node esbuild.js --production",
+    "clean": "node scripts/clean.js",
+    "compile": "npm run clean && tsc -p ./",
     "watch": "node esbuild.js --watch",
-    "compile": "tsc -p ./",
-    "lint": "eslint src --ext ts",
+    "build": "node scripts/clean.js dist && node esbuild.js --production",
+    "vscode:prepublish": "npm run build",
+    "lint": "eslint src test",
+    "test:unit": "npm run compile && mocha --ui tdd out/test/unit/**/*.test.js",
     "pretest": "npm run compile",
-    "test": "node ./out/test/runTest.js",
-    "test:orchid": "npx ts-node test_diagnostic.ts"
+    "test": "node ./out/test/integration/runTest.js"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/mocha": "^10.0.6",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.95.0",
-    "@types/mocha": "^10.0.6",
     "@vscode/test-electron": "^2.3.8",
     "esbuild": "^0.20.0",
+    "eslint": "^9.39.5",
     "mocha": "^10.3.0",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "typescript-eslint": "^8.74.0"
   }
 }

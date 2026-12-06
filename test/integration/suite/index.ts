@@ -1,0 +1,39 @@
+import * as path from 'path';
+import * as fs from 'fs';
+import Mocha from 'mocha';
+
+export async function run(): Promise<void> {
+  const mocha = new Mocha({
+    ui: 'tdd',
+    color: true,
+    timeout: 15000,
+  });
+
+  const testsRoot = path.resolve(__dirname, '.');
+  function findTestFiles(dir: string): string[] {
+    const results: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...findTestFiles(fullPath));
+      } else if (entry.name.endsWith('.test.js')) {
+        results.push(fullPath);
+      }
+    }
+    return results;
+  }
+
+  for (const f of findTestFiles(testsRoot)) {
+    mocha.addFile(f);
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    mocha.run((failures: number) => {
+      if (failures > 0) {
+        reject(new Error(`${failures} integration test(s) failed.`));
+      } else {
+        resolve();
+      }
+    });
+  });
+}
