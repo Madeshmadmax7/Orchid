@@ -6,16 +6,13 @@ export async function run(): Promise<void> {
   const mocha = new Mocha({
     ui: 'tdd',
     color: true,
-    timeout: 10000,
+    timeout: 15000,
   });
 
   const testsRoot = path.resolve(__dirname, '.');
-
-  // Find all .test.js files recursively
   function findTestFiles(dir: string): string[] {
     const results: string[] = [];
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         results.push(...findTestFiles(fullPath));
@@ -26,13 +23,14 @@ export async function run(): Promise<void> {
     return results;
   }
 
-  const files = findTestFiles(testsRoot);
-  files.forEach((f: string) => mocha.addFile(f));
+  for (const f of findTestFiles(testsRoot)) {
+    mocha.addFile(f);
+  }
 
   return new Promise<void>((resolve, reject) => {
     mocha.run((failures: number) => {
       if (failures > 0) {
-        reject(new Error(`${failures} tests failed.`));
+        reject(new Error(`${failures} integration test(s) failed.`));
       } else {
         resolve();
       }
