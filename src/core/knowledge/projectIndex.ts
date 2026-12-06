@@ -1,8 +1,7 @@
 // ============================================================================
-// Project Memory — Project Index
+// Orchid — In-Memory Project Index
 // ============================================================================
-// In-memory index for fast lookups across the project knowledge base.
-// Built from loaded file metadata for O(1) symbol, file, and type lookups.
+// Fast lookup structure for files, symbols, exports, and distributions.
 // ============================================================================
 
 import {
@@ -15,56 +14,38 @@ import {
 } from '../types';
 import { normalizePath } from '../utils/fileUtils';
 
-/**
- * Location reference for a symbol.
- */
 export interface SymbolLocation {
   symbolInfo: SymbolInfo;
   filePath: string;
 }
 
-/**
- * In-memory project index for fast lookups.
- */
 export class ProjectIndex {
-  /** All file metadata keyed by normalized path */
   private filesByPath: Map<string, FileMetadata> = new Map();
-  /** Symbol name → locations */
   private symbolsByName: Map<string, SymbolLocation[]> = new Map();
-  /** Symbol ID → location */
   private symbolById: Map<string, SymbolLocation> = new Map();
-  /** Component type → file paths */
   private filesByType: Map<ComponentType, string[]> = new Map();
-  /** File path → exported symbol names */
   private exportsByFile: Map<string, string[]> = new Map();
-  /** Exported symbol name → file path */
-  private exportToFile: Map<string, string> = new Map();
-  /** Language → file count */
+  private exportToFiles: Map<string, string[]> = new Map();
   private languageCounts: Map<Language, number> = new Map();
-  /** Component type → count */
   private typeCounts: Map<ComponentType, number> = new Map();
 
-  /**
-   * Builds the index from an array of file metadata.
-   */
   build(files: FileMetadata[]): void {
     this.clear();
-
     for (const file of files) {
       this.addFile(file);
     }
   }
 
-  /**
-   * Adds a single file to the index.
-   */
   addFile(file: FileMetadata): void {
     const normalizedPath = normalizePath(file.filePath);
+    if (this.filesByPath.has(normalizedPath)) {
+      this.removeFile(normalizedPath);
+    }
+
     this.filesByPath.set(normalizedPath, file);
 
-    // Index symbols
     for (const symbol of file.symbols) {
-      const loc = {
+      const loc: SymbolLocation = {
         symbolInfo: symbol,
         filePath: normalizedPath,
       };
@@ -76,33 +57,35 @@ export class ProjectIndex {
       this.symbolById.set(symbol.id, loc);
     }
 
-    // Index by type
     if (!this.filesByType.has(file.fileType)) {
       this.filesByType.set(file.fileType, []);
     }
     this.filesByType.get(file.fileType)!.push(normalizedPath);
 
-    // Index exports
     const exportNames = file.exports
       .filter((e) => e.name !== '*')
       .map((e) => e.name);
     this.exportsByFile.set(normalizedPath, exportNames);
     for (const name of exportNames) {
-      this.exportToFile.set(name, normalizedPath);
+      if (!this.exportToFiles.has(name)) {
+        this.exportToFiles.set(name, []);
+      }
+      const list = this.exportToFiles.get(name)!;
+      if (!list.includes(normalizedPath)) {
+        list.push(normalizedPath);
+      }
     }
 
-    // Count languages
-    const langCount = this.languageCounts.get(file.language) ?? 0;
-    this.languageCounts.set(file.language, langCount + 1);
-
-    // Count types
-    const typeCount = this.typeCounts.get(file.fileType) ?? 0;
-    this.typeCounts.set(file.fileType, typeCount + 1);
+    this.languageCounts.set(
+      file.language,
+      (this.languageCounts.get(file.language) ?? 0) + 1
+    );
+    this.typeCounts.set(
+      file.fileType,
+      (this.typeCounts.get(file.fileType) ?? 0) + 1
+    );
   }
 
-  /**
-   * Removes a file from the index.
-   */
   removeFile(filePath: string): void {
     const normalizedPath = normalizePath(filePath);
     const file = this.filesByPath.get(normalizedPath);
@@ -110,13 +93,10 @@ export class ProjectIndex {
       return;
     }
 
-    // Remove from symbol index
     for (const symbol of file.symbols) {
       const locations = this.symbolsByName.get(symbol.name);
       if (locations) {
-        const filtered = locations.filter(
-          (loc) => loc.filePath !== normalizedPath
-        );
+        const filtered = locations.filter((loc) => loc.filePath !== normalizedPath);
         if (filtered.length === 0) {
           this.symbolsByName.delete(symbol.name);
         } else {
@@ -126,7 +106,6 @@ export class ProjectIndex {
       this.symbolById.delete(symbol.id);
     }
 
-    // Remove from type index
     const typePaths = this.filesByType.get(file.fileType);
     if (typePaths) {
       this.filesByType.set(
@@ -135,16 +114,20 @@ export class ProjectIndex {
       );
     }
 
-    // Remove from export index
     const exports = this.exportsByFile.get(normalizedPath) ?? [];
     for (const name of exports) {
-      if (this.exportToFile.get(name) === normalizedPath) {
-        this.exportToFile.delete(name);
+      const files = this.exportToFiles.get(name);
+      if (files) {
+        const filtered = files.filter((f) => f !== normalizedPath);
+        if (filtered.length === 0) {
+          this.exportToFiles.delete(name);
+        } else {
+          this.exportToFiles.set(name, filtered);
+        }
       }
     }
     this.exportsByFile.delete(normalizedPath);
 
-    // Update counts
     const langCount = this.languageCounts.get(file.language) ?? 0;
     if (langCount > 1) {
       this.languageCounts.set(file.language, langCount - 1);
@@ -162,27 +145,17 @@ export class ProjectIndex {
     this.filesByPath.delete(normalizedPath);
   }
 
-  // ─── Lookups ────────────────────────────────────────────────────────
-
-  /**
-   * Searches for symbols matching a query string (case-insensitive substring match).
-   */
   searchSymbols(query: string): SymbolLocation[] {
     const lowerQuery = query.toLowerCase();
     const results: SymbolLocation[] = [];
-
     for (const [name, locations] of this.symbolsByName) {
       if (name.toLowerCase().includes(lowerQuery)) {
         results.push(...locations);
       }
     }
-
     return results;
   }
 
-  /**
-   * Gets exact symbol matches by name.
-   */
   getSymbol(name: string): SymbolLocation[] {
     return this.symbolsByName.get(name) ?? [];
   }
@@ -191,42 +164,29 @@ export class ProjectIndex {
     return this.symbolById.get(id);
   }
 
-  /**
-   * Gets file metadata by path.
-   */
   getFile(filePath: string): FileMetadata | undefined {
     return this.filesByPath.get(normalizePath(filePath));
   }
 
-  /**
-   * Gets all files of a specific component type.
-   */
   getFilesByType(type: ComponentType): string[] {
     return this.filesByType.get(type) ?? [];
   }
 
-  /**
-   * Gets the file that exports a given symbol name.
-   */
   getFileForExport(symbolName: string): string | undefined {
-    return this.exportToFile.get(symbolName);
+    return this.exportToFiles.get(symbolName)?.[0];
   }
 
-  /**
-   * Gets all file paths in the index.
-   */
+  getFilesForExport(symbolName: string): string[] {
+    return this.exportToFiles.get(symbolName) ?? [];
+  }
+
   getAllFilePaths(): string[] {
     return Array.from(this.filesByPath.keys());
   }
 
-  /**
-   * Gets all file metadata entries.
-   */
   getAllFiles(): FileMetadata[] {
     return Array.from(this.filesByPath.values());
   }
-
-  // ─── Statistics ─────────────────────────────────────────────────────
 
   get totalFiles(): number {
     return this.filesByPath.size;
@@ -256,9 +216,6 @@ export class ProjectIndex {
     return result;
   }
 
-  /**
-   * Generates project metadata from the current index state.
-   */
   toProjectMetadata(
     projectName: string,
     rootPath: string,
@@ -278,15 +235,13 @@ export class ProjectIndex {
     };
   }
 
-  /**
-   * Clears the entire index.
-   */
   clear(): void {
     this.filesByPath.clear();
     this.symbolsByName.clear();
+    this.symbolById.clear();
     this.filesByType.clear();
     this.exportsByFile.clear();
-    this.exportToFile.clear();
+    this.exportToFiles.clear();
     this.languageCounts.clear();
     this.typeCounts.clear();
   }

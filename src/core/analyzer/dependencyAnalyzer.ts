@@ -1,37 +1,51 @@
 // ============================================================================
-// Project Memory — Dependency Analyzer
+// Orchid — Dependency Analyzer
 // ============================================================================
-// Extracts import declarations, export declarations, dynamic imports, and
-// require() calls from TypeScript/JavaScript AST. Resolves local imports
-// to workspace-relative paths.
+// Extracts imports, exports, dynamic imports, and require() calls from
+// TypeScript/JavaScript AST. Supports relative paths AND tsconfig aliases.
 // ============================================================================
 
 import * as ts from 'typescript';
 import * as path from 'path';
 import { ImportInfo, ExportInfo, SymbolKind } from '../types';
+import { normalizePath } from '../utils/fileUtils';
+import { PathAliasConfig, resolveExplicitPathAliases } from './pathAliasResolver';
 
 /**
  * Extracts all import declarations from a source file AST.
- *
- * @param sourceFile - Parsed AST
- * @param filePath - Relative path of this file (for resolving relative imports)
- * @returns Array of import information
  */
 export function extractImports(
   sourceFile: ts.SourceFile,
-  filePath: string
+  filePath: string,
+  aliasConfig?: PathAliasConfig
 ): ImportInfo[] {
   const imports: ImportInfo[] = [];
   const usedIdentifiers = new Set<string>();
 
+  function buildImportResolution(source: string): { isLocal: boolean; resolvedPath?: string } {
+    if (isLocalImport(source)) {
+      return {
+        isLocal: true,
+        resolvedPath: resolveLocalImport(source, filePath),
+      };
+    }
+
+    const aliasCandidates = resolveExplicitPathAliases(source, aliasConfig);
+    if (aliasCandidates.length > 0) {
+      return {
+        isLocal: true,
+        resolvedPath: aliasCandidates[0],
+      };
+    }
+
+    return { isLocal: false, resolvedPath: undefined };
+  }
+
   function visit(node: ts.Node): void {
-    // ── Static imports: import { X } from './module' ─────────────────
+    // ── Static imports: import { X } from './module' ───────────────────
     if (ts.isImportDeclaration(node) && node.moduleSpecifier) {
       const source = stripQuotes(node.moduleSpecifier.getText(sourceFile));
-      const isLocal = isLocalImport(source);
-      const resolvedPath = isLocal
-        ? resolveLocalImport(source, filePath)
-        : undefined;
+      const { isLocal, resolvedPath } = buildImportResolution(source);
 
       const importInfo: ImportInfo = {
         source,
@@ -43,25 +57,19 @@ export function extractImports(
       };
 
       if (node.importClause) {
-        // Default import: import X from './module'
         if (node.importClause.name) {
           importInfo.isDefault = true;
-          importInfo.defaultOrNamespaceName =
-            node.importClause.name.getText(sourceFile);
+          importInfo.defaultOrNamespaceName = node.importClause.name.getText(sourceFile);
           importInfo.specifiers.push(importInfo.defaultOrNamespaceName);
         }
 
-        // Named bindings
         const bindings = node.importClause.namedBindings;
         if (bindings) {
           if (ts.isNamespaceImport(bindings)) {
-            // import * as X from './module'
             importInfo.isNamespace = true;
-            importInfo.defaultOrNamespaceName =
-              bindings.name.getText(sourceFile);
+            importInfo.defaultOrNamespaceName = bindings.name.getText(sourceFile);
             importInfo.specifiers.push(importInfo.defaultOrNamespaceName);
           } else if (ts.isNamedImports(bindings)) {
-            // import { A, B, C } from './module'
             for (const element of bindings.elements) {
               importInfo.specifiers.push(element.name.getText(sourceFile));
             }
@@ -70,14 +78,14 @@ export function extractImports(
       }
 
       imports.push(importInfo);
-      return; // Do NOT recurse into import declaration, so its identifiers aren't marked as "used"
+      return;
     }
 
     if (ts.isIdentifier(node)) {
       usedIdentifiers.add(node.text);
     }
 
-    // ── Dynamic imports: import('./module') ──────────────────────────
+    // ── Dynamic imports: import('./module') ────────────────────────────
     if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -86,21 +94,19 @@ export function extractImports(
       const arg = node.arguments[0];
       if (ts.isStringLiteral(arg)) {
         const source = arg.text;
-        const isLocal = isLocalImport(source);
+        const { isLocal, resolvedPath } = buildImportResolution(source);
         imports.push({
           source,
           specifiers: [],
           isDefault: false,
           isNamespace: false,
           isLocal,
-          resolvedPath: isLocal
-            ? resolveLocalImport(source, filePath)
-            : undefined,
+          resolvedPath,
         });
       }
     }
 
-    // ── require() calls: const X = require('./module') ───────────────
+    // ── require() calls ────────────────────────────────────────────────
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -110,16 +116,24 @@ export function extractImports(
       const arg = node.arguments[0];
       if (ts.isStringLiteral(arg)) {
         const source = arg.text;
-        const isLocal = isLocalImport(source);
+        const { isLocal, resolvedPath } = buildImportResolution(source);
+
+        // Attempt to extract variable binding name if `const x = require(...)`
+        const specifiers: string[] = [];
+        let defaultName: string | undefined;
+        if (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
+          defaultName = node.parent.name.text;
+          specifiers.push(defaultName);
+        }
+
         imports.push({
           source,
-          specifiers: [],
+          specifiers,
           isDefault: true,
           isNamespace: false,
+          defaultOrNamespaceName: defaultName,
           isLocal,
-          resolvedPath: isLocal
-            ? resolveLocalImport(source, filePath)
-            : undefined,
+          resolvedPath,
         });
       }
     }
@@ -129,14 +143,10 @@ export function extractImports(
 
   visit(sourceFile);
 
-  // Mark unused imports
   for (const imp of imports) {
     if (imp.specifiers.length > 0) {
-      const isUsed = imp.specifiers.some(s => usedIdentifiers.has(s));
-      imp.isUnused = !isUsed;
+      imp.isUnused = !imp.specifiers.some((s) => usedIdentifiers.has(s));
     } else if (imp.source) {
-      // Dynamic import / require with no specifiers assigned to a variable we can track
-      // We assume it's used for its side effects unless we have specifiers.
       imp.isUnused = false;
     }
   }
@@ -146,48 +156,41 @@ export function extractImports(
 
 /**
  * Extracts all export declarations from a source file AST.
- *
- * @param sourceFile - Parsed AST
- * @returns Array of export information
  */
 export function extractExports(sourceFile: ts.SourceFile): ExportInfo[] {
   const exports: ExportInfo[] = [];
 
   function visit(node: ts.Node): void {
-    // ── Export declaration: export { X, Y } from './module' ──────────
     if (ts.isExportDeclaration(node)) {
       if (node.exportClause && ts.isNamedExports(node.exportClause)) {
         const reExportSource = node.moduleSpecifier
           ? stripQuotes(node.moduleSpecifier.getText(sourceFile))
           : undefined;
-        const isReExport = !!reExportSource;
+        const isReExport = Boolean(reExportSource);
 
         for (const element of node.exportClause.elements) {
           exports.push({
             name: element.name.getText(sourceFile),
-            kind: 'variable', // Can't determine kind from re-exports
+            kind: 'variable',
             isDefault: false,
             isReExport,
             reExportSource,
           });
         }
       }
-      // export * from './module' — barrel export
+
       if (!node.exportClause && node.moduleSpecifier) {
         exports.push({
           name: '*',
           kind: 'namespace',
           isDefault: false,
           isReExport: true,
-          reExportSource: stripQuotes(
-            node.moduleSpecifier.getText(sourceFile)
-          ),
+          reExportSource: stripQuotes(node.moduleSpecifier.getText(sourceFile)),
         });
       }
       return;
     }
 
-    // ── Default export: export default ... ───────────────────────────
     if (ts.isExportAssignment(node)) {
       let name = '<default>';
       if (ts.isIdentifier(node.expression)) {
@@ -202,7 +205,6 @@ export function extractExports(sourceFile: ts.SourceFile): ExportInfo[] {
       return;
     }
 
-    // ── Exported declarations: export class X, export function Y ─────
     if (hasExportKeyword(node)) {
       if (ts.isClassDeclaration(node) && node.name) {
         exports.push({
@@ -266,31 +268,16 @@ export function extractExports(sourceFile: ts.SourceFile): ExportInfo[] {
   return exports;
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/**
- * Checks if an import source is a local (relative) import vs external package.
- */
 export function isLocalImport(source: string): boolean {
   return source.startsWith('.') || source.startsWith('/');
 }
 
-/**
- * Resolves a relative import to a workspace-relative path.
- * Does not verify the file exists — just computes the path.
- */
 export function resolveLocalImport(
   importSource: string,
   currentFilePath: string
 ): string {
-  const currentDir = path.dirname(currentFilePath);
-  const resolved = path.posix.join(
-    currentDir.replace(/\\/g, '/'),
-    importSource.replace(/\\/g, '/')
-  );
-  // Normalize by removing leading ./
+  const currentDir = path.posix.dirname(normalizePath(currentFilePath));
+  const resolved = path.posix.join(currentDir, normalizePath(importSource));
   return resolved.replace(/^\.\//, '');
 }
 
@@ -298,20 +285,18 @@ function stripQuotes(text: string): string {
   return text.replace(/^['"]|['"]$/g, '');
 }
 
-function hasExportKeyword(node: ts.Node): boolean {
+function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   if (!ts.canHaveModifiers(node)) {
     return false;
   }
   const modifiers = ts.getModifiers(node);
-  return modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+  return modifiers?.some((m) => m.kind === kind) ?? false;
+}
+
+function hasExportKeyword(node: ts.Node): boolean {
+  return hasModifier(node, ts.SyntaxKind.ExportKeyword);
 }
 
 function hasDefaultKeyword(node: ts.Node): boolean {
-  if (!ts.canHaveModifiers(node)) {
-    return false;
-  }
-  const modifiers = ts.getModifiers(node);
-  return (
-    modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ?? false
-  );
+  return hasModifier(node, ts.SyntaxKind.DefaultKeyword);
 }
