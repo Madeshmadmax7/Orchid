@@ -7,12 +7,12 @@
 // ============================================================================
 
 import * as path from 'path';
-import { FileMetadata, GraphNode, SymbolInfo } from '../types';
+import { FileMetadata, GraphNode, Language, SymbolInfo } from '../types';
 import { DependencyGraph } from './dependencyGraph';
 import { normalizePath } from '../utils/fileUtils';
 import { PathAliasConfig, resolveAliasedImportCandidates } from '../analyzer/pathAliasResolver';
 
-const RESOLVABLE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py'];
+const RESOLVABLE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs', '.java'];
 
 /**
  * Builds a complete dependency graph from analyzed FileMetadata entries.
@@ -103,7 +103,7 @@ export function buildGraph(
       const reExportCandidates = computeCandidatesForImport(
         exp.reExportSource,
         normalizedPath,
-        file.language === 'python',
+        file.language,
         aliasConfig
       );
       const targetPath = resolveFromCandidates(reExportCandidates, fileByPath);
@@ -147,7 +147,7 @@ export function buildGraph(
         ...computeCandidatesForImport(
           imp.source,
           normalizedPath,
-          file.language === 'python',
+          file.language,
           aliasConfig
         )
       );
@@ -362,10 +362,11 @@ export function buildGraph(
 function computeCandidatesForImport(
   source: string,
   currentFilePath: string,
-  isPython: boolean,
+  language: Language,
   aliasConfig?: PathAliasConfig
 ): string[] {
   const candidates: string[] = [];
+  const isPython = language === 'python';
 
   if (source.startsWith('.') || source.startsWith('/')) {
     if (isPython && source.startsWith('.')) {
@@ -388,14 +389,35 @@ function computeCandidatesForImport(
     return candidates;
   }
 
-  if (isPython) {
-    const asPath = source.replace(/\./g, '/');
-    candidates.push(asPath);
-    // Also check relative to current package/sub-root (e.g. from services.auth inside backend/)
+  if (isPython || language === 'rust' || language === 'java') {
+    const asPath = source
+      .replace(/^(crate|self|super)::/, '')
+      .split('::{')[0]
+      .replace(/::\*$/, '')
+      .replace(/::/g, '/')
+      .replace(/\./g, '/');
+    const pathsToTry = [asPath];
+    const lastSlash = asPath.lastIndexOf('/');
+    if (lastSlash > 0) {
+      pathsToTry.push(asPath.slice(0, lastSlash));
+    }
+
     const parts = currentFilePath.split('/');
-    for (let prefixLen = 1; prefixLen < parts.length; prefixLen++) {
-      const prefix = parts.slice(0, prefixLen).join('/');
-      candidates.push(`${prefix}/${asPath}`);
+    for (const p of pathsToTry) {
+      candidates.push(p);
+      for (let prefixLen = 1; prefixLen < parts.length; prefixLen++) {
+        const prefix = parts.slice(0, prefixLen).join('/');
+        candidates.push(`${prefix}/${p}`);
+      }
+    }
+    return candidates;
+  }
+
+  if (language === 'go') {
+    const slashParts = source.split('/');
+    candidates.push(source);
+    for (let i = 1; i < slashParts.length; i++) {
+      candidates.push(slashParts.slice(i).join('/'));
     }
     return candidates;
   }

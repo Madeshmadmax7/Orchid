@@ -11,6 +11,9 @@ export type Language =
   | 'typescriptreact'
   | 'javascriptreact'
   | 'python'
+  | 'go'
+  | 'rust'
+  | 'java'
   | 'unknown';
 
 /**
@@ -281,6 +284,9 @@ export const LANGUAGE_MAP: Record<string, Language> = {
   '.cjs': 'javascript',
   '.jsx': 'javascriptreact',
   '.py': 'python',
+  '.go': 'go',
+  '.rs': 'rust',
+  '.java': 'java',
 };
 
 /** Supported source file extensions */

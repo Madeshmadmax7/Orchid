@@ -31,6 +31,9 @@ export function toVSCodeLanguageId(language: Language): string {
     case 'typescriptreact':
     case 'javascriptreact':
     case 'python':
+    case 'go':
+    case 'rust':
+    case 'java':
       return language;
     default:
       return 'plaintext';

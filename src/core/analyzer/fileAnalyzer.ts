@@ -17,6 +17,11 @@ import {
   extractPythonImports,
   extractPythonExports,
 } from './pythonAnalyzer';
+import {
+  extractBraceLanguageSymbols,
+  extractBraceLanguageImports,
+  extractBraceLanguageExports,
+} from './braceLanguageAnalyzer';
 import { PathAliasConfig } from './pathAliasResolver';
 
 export interface AnalyzeFileOptions {
@@ -42,6 +47,10 @@ export function analyzeFile(
     symbols = extractPythonSymbols(content, normalizedPath);
     imports = extractPythonImports(content, normalizedPath);
     exports = extractPythonExports(content, symbols);
+  } else if (language === 'go' || language === 'rust' || language === 'java') {
+    symbols = extractBraceLanguageSymbols(content, normalizedPath, language);
+    imports = extractBraceLanguageImports(content, language);
+    exports = extractBraceLanguageExports(symbols);
   } else {
     const scriptKind = getScriptKind(language);
     const sourceFile = ts.createSourceFile(

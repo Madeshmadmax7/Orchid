@@ -10,7 +10,7 @@ import { ComponentType, SymbolInfo } from '../types';
 import { CustomComponentRule } from '../config/orchidConfig';
 import { normalizePath } from '../utils/fileUtils';
 
-const EXT_PATTERN = '(ts|tsx|js|jsx|mjs|cjs|py)';
+const EXT_PATTERN = '(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java)';
 
 const FILE_NAME_PATTERNS: [RegExp, ComponentType][] = [
   [new RegExp(`[._-]controller\\.${EXT_PATTERN}$`, 'i'), 'controller'],
@@ -35,6 +35,8 @@ const FILE_NAME_PATTERNS: [RegExp, ComponentType][] = [
   [new RegExp(`\\.(spec|test|e2e-spec|e2e)\\.${EXT_PATTERN}$`, 'i'), 'test'],
   [/^test_.*\.py$/i, 'test'],
   [/_test\.py$/i, 'test'],
+  [/_test\.go$/i, 'test'],
+  [/Test\.java$/i, 'test'],
 ];
 
 const DIRECTORY_PATTERNS: Record<string, ComponentType> = {
@@ -83,6 +85,7 @@ const MAIN_FILES = new Set([
   'app.ts', 'app.tsx', 'app.js', 'app.jsx',
   'server.ts', 'server.js',
   'main.py', 'app.py', 'server.py', 'wsgi.py', 'asgi.py', 'run.py', '__init__.py',
+  'main.go', 'main.rs', 'lib.rs', 'main.java', 'application.java',
 ]);
 
 /**
