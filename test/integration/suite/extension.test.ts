@@ -10,9 +10,17 @@ suite('Orchid Extension Host Integration', () => {
 
     const commands = await vscode.commands.getCommands(true);
     for (const cmd of [
+      'orchid.openStudio',
+      'orchid.copySmartContext',
+      'orchid.copyFileContext',
+      'orchid.copyMcpConfig',
       'orchid.analyzeProject',
       'orchid.reindexChanged',
       'orchid.enrichWithAI',
+      'orchid.setByokApiKey',
+      'orchid.clearByokApiKey',
+      'orchid.activateLicense',
+      'orchid.deactivateLicense',
       'orchid.clearCache',
       'orchid.copyLastTokenReport',
       'orchid.search',
