@@ -1,10 +1,9 @@
 // ============================================================================
-// Project Memory — Shared Types
+// Orchid — Core Shared Types
 // ============================================================================
 
 /**
  * Supported programming languages.
- * Architected for extensibility — add new languages here.
  */
 export type Language =
   | 'typescript'
@@ -43,7 +42,7 @@ export type ComponentType =
   | 'unknown';
 
 /**
- * Symbol kinds extracted from AST.
+ * Symbol kinds extracted from source code.
  */
 export type SymbolKind =
   | 'class'
@@ -83,9 +82,9 @@ export type RelationshipType =
 // ============================================================================
 
 export interface SymbolInfo {
-  /** Stable unique identifier (fileId#parentId.name:kind) */
+  /** Stable unique identifier (filePath#parent.name:kind) */
   id: string;
-  /** Content hash of the symbol's AST body for incremental indexing */
+  /** Content hash of the symbol body for incremental indexing */
   hash?: string;
   /** Symbol name */
   name: string;
@@ -95,17 +94,17 @@ export interface SymbolInfo {
   startLine: number;
   /** End line (1-indexed) */
   endLine: number;
-  /** Parameter names (for functions/methods) */
+  /** Parameter names/types (for functions/methods) */
   parameters?: string[];
-  /** Return type as string */
+  /** Return type or property type as string */
   returnType?: string;
   /** Whether the symbol is exported */
   isExported: boolean;
   /** Whether the symbol is async */
   isAsync?: boolean;
-  /** Whether the symbol is static (for methods) */
+  /** Whether the symbol is static (for methods/properties) */
   isStatic?: boolean;
-  /** Parent symbol name (e.g., class name for methods) */
+  /** Parent symbol name (e.g., class or object name for members) */
   parentSymbol?: string;
   /** Decorators applied to this symbol */
   decorators?: string[];
@@ -114,11 +113,11 @@ export interface SymbolInfo {
     extends?: string[];
     implements?: string[];
   };
-  /** Outgoing calls from this symbol (e.g., 'PaymentService.verify') */
+  /** Outgoing calls from this symbol (e.g., 'this.paymentService.verify') */
   calls?: string[];
-  /** Error signals (e.g. string literals from throw statements) */
+  /** Error signals (e.g., thrown/raised error messages or types) */
   throws?: string[];
-  /** AI generated description of this specific symbol */
+  /** Extracted doc summary or AI-enriched description */
   summary?: string;
 }
 
@@ -127,21 +126,21 @@ export interface SymbolInfo {
 // ============================================================================
 
 export interface ImportInfo {
-  /** Module specifier (e.g., './payment.service' or 'express') */
+  /** Module specifier (e.g., './payment.service', '@/db', or 'fastapi') */
   source: string;
-  /** Named import specifiers */
+  /** Imported specifier names */
   specifiers: string[];
-  /** Whether this is a default import */
+  /** Whether this is a default/module import */
   isDefault: boolean;
   /** Whether this is a namespace import (import * as X) */
   isNamespace: boolean;
   /** The namespace/default name if applicable */
   defaultOrNamespaceName?: string;
-  /** Resolved path within workspace (null if external) */
+  /** Resolved workspace-relative path (undefined if external) */
   resolvedPath?: string;
-  /** Whether the import is from a local file (vs node_modules) */
+  /** Whether the import refers to a local workspace module */
   isLocal: boolean;
-  /** True if none of the specifiers appear to be used in the file */
+  /** True if none of the specifiers appear used in the file */
   isUnused?: boolean;
 }
 
@@ -150,7 +149,7 @@ export interface ExportInfo {
   name: string;
   /** Kind of exported symbol */
   kind: SymbolKind;
-  /** Whether this is the default export */
+  /** Whether this is a default export */
   isDefault: boolean;
   /** Whether this is a re-export */
   isReExport: boolean;
@@ -163,7 +162,7 @@ export interface ExportInfo {
 // ============================================================================
 
 export interface FileMetadata {
-  /** Path relative to workspace root */
+  /** Path relative to workspace root (forward-slash normalized) */
   filePath: string;
   /** Detected programming language */
   language: Language;
@@ -175,13 +174,15 @@ export interface FileMetadata {
   imports: ImportInfo[];
   /** Export declarations */
   exports: ExportInfo[];
-  /** Content hash (SHA-256) for change detection */
+  /** Content hash (SHA-256 prefix) for change detection */
   hash: string;
   /** Timestamp of last analysis */
   lastAnalyzed: number;
-  /** Lines of code */
+  /** Lines of code (non-empty lines) */
   loc: number;
-  /** AI-generated summary (Phase 2+) */
+  /** Raw character length of the file */
+  charCount?: number;
+  /** AI-generated or docstring-derived file summary */
   summary?: string;
 }
 
@@ -190,9 +191,9 @@ export interface FileMetadata {
 // ============================================================================
 
 export interface DependencyEdge {
-  /** Source node ID (file path or symbol name) */
+  /** Source node ID */
   source: string;
-  /** Target node ID (file path or symbol name) */
+  /** Target node ID */
   target: string;
   /** Relationship type */
   type: RelationshipType;
@@ -205,9 +206,9 @@ export interface GraphNode {
   id: string;
   /** Display label */
   label: string;
-  /** Node type (file, class, function, etc.) */
+  /** Node kind */
   kind: 'file' | SymbolKind;
-  /** File path (for file nodes or symbol location) */
+  /** Workspace-relative file path */
   filePath?: string;
   /** Component type if applicable */
   componentType?: ComponentType;
@@ -220,7 +221,7 @@ export interface SerializedGraph {
 }
 
 // ============================================================================
-// Project Metadata
+// Project Metadata & Analysis Results
 // ============================================================================
 
 export interface ProjectMetadata {
@@ -228,7 +229,7 @@ export interface ProjectMetadata {
   projectName: string;
   /** Absolute path to workspace root */
   rootPath: string;
-  /** Language distribution (language → file count) */
+  /** Language distribution (language -> file count) */
   languages: Partial<Record<Language, number>>;
   /** Total number of indexed files */
   totalFiles: number;
@@ -245,10 +246,6 @@ export interface ProjectMetadata {
   /** Schema version for migration support */
   version: string;
 }
-
-// ============================================================================
-// Analysis Result
-// ============================================================================
 
 export interface AnalysisResult {
   projectMetadata: ProjectMetadata;
@@ -269,26 +266,28 @@ export interface AnalysisError {
 // Constants
 // ============================================================================
 
-export const SCHEMA_VERSION = '2.0.0';
-export const STORAGE_DIR = '.project-memory';
+export const SCHEMA_VERSION = '2.1.0';
+export const WORKSPACE_STORAGE_DIR = '.orchid';
 export const FILES_DIR = 'files';
 export const PROJECT_FILE = 'project.json';
 export const GRAPH_FILE = 'graph.json';
 
-/** Extension file mappings */
+/** Extension -> language mappings */
 export const LANGUAGE_MAP: Record<string, Language> = {
   '.ts': 'typescript',
   '.tsx': 'typescriptreact',
   '.js': 'javascript',
+  '.mjs': 'javascript',
+  '.cjs': 'javascript',
   '.jsx': 'javascriptreact',
   '.py': 'python',
 };
 
-/** Supported file extensions for analysis */
+/** Supported source file extensions */
 export const SUPPORTED_EXTENSIONS = Object.keys(LANGUAGE_MAP);
 
 // ============================================================================
-// Retrieval & Query Types (Phase 3)
+// Retrieval & Query Types
 // ============================================================================
 
 export interface RetrievedContext {
@@ -297,9 +296,7 @@ export interface RetrievedContext {
   content: string;
   relevanceScore: number;
   filePath: string;
-  metadata?: Record<string, any>;
-  
-  // Optional raw objects for dynamic multi-level context representation
+  metadata?: Record<string, unknown>;
   symbolInfo?: SymbolInfo;
   fileMeta?: FileMetadata;
 }
@@ -319,13 +316,22 @@ export interface RetrievalQuery {
   rawQuery: string;
   keywords: string[];
   targetSymbols: string[];
-  /** Source symbols for TRACE queries (e.g. the API endpoint in "how does X reach Y") */
+  /** Source symbols for TRACE queries (e.g., entry point in "how does X reach Y") */
   sourceSymbols?: string[];
   targetFiles: string[];
   intent: QueryIntent;
   concepts: string[];
   maxResults?: number;
-  /** Graph node IDs of explicitly resolved targets (set by HybridRetriever after resolution) */
+  /** Graph node IDs of explicitly resolved targets (set by HybridRetriever) */
   resolvedTargetIds?: Set<string>;
 }
 
+export interface CompressionResult {
+  text: string;
+  tokenCount: number;
+  candidateTokenCount: number;
+  filesConsidered: number;
+  symbolsRetrieved: number;
+  symbolsIncluded: number;
+  contextLevels: { L1: number; L2: number; L3: number };
+}

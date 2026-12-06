@@ -1,5 +1,5 @@
 // ============================================================================
-// Project Memory — Language Detector
+// Orchid — Language Detector
 // ============================================================================
 
 import * as path from 'path';
@@ -14,7 +14,7 @@ export function detectLanguage(filePath: string): Language {
 }
 
 /**
- * Checks if a file is a supported language for analysis.
+ * Checks if a file extension is supported for analysis.
  */
 export function isSupportedFile(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
@@ -22,38 +22,36 @@ export function isSupportedFile(filePath: string): boolean {
 }
 
 /**
- * Returns the VS Code language ID for a given Language type.
+ * Maps internal Language to VS Code language ID.
  */
 export function toVSCodeLanguageId(language: Language): string {
   switch (language) {
     case 'typescript':
-      return 'typescript';
     case 'javascript':
-      return 'javascript';
     case 'typescriptreact':
-      return 'typescriptreact';
     case 'javascriptreact':
-      return 'javascriptreact';
+    case 'python':
+      return language;
     default:
       return 'plaintext';
   }
 }
 
 /**
- * Returns the TypeScript ScriptKind for proper parsing.
+ * Returns TypeScript ScriptKind numeric value for ts.createSourceFile.
  */
 export function getScriptKind(language: Language): number {
-  // ts.ScriptKind values: Unknown=0, JS=1, JSX=2, TS=3, TSX=4
+  // ts.ScriptKind: Unknown=0, JS=1, JSX=2, TS=3, TSX=4
   switch (language) {
     case 'typescript':
-      return 3; // TS
+      return 3;
     case 'typescriptreact':
-      return 4; // TSX
+      return 4;
     case 'javascript':
-      return 1; // JS
+      return 1;
     case 'javascriptreact':
-      return 2; // JSX
+      return 2;
     default:
-      return 0; // Unknown
+      return 0;
   }
 }
