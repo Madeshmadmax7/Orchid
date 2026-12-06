@@ -10,9 +10,12 @@ import { MetadataStore } from './adapters/vscode/metadataStore';
 import { RepositoryAnalyzer } from './adapters/vscode/repositoryAnalyzer';
 import { SidebarProvider } from './adapters/vscode/sidebarProvider';
 import { ComponentTreeProvider } from './adapters/vscode/componentTreeProvider';
+import { GraphWebviewProvider } from './adapters/vscode/graphWebviewProvider';
 import { registerCommands } from './adapters/vscode/commands';
 import { ChatParticipant } from './adapters/vscode/chatParticipant';
 import { SemanticIndexer } from './adapters/vscode/semanticIndexer';
+import { ByokClient } from './adapters/vscode/byokClient';
+import { LicenseManager } from './adapters/vscode/licenseManager';
 
 export function activate(context: vscode.ExtensionContext): void {
   const outputChannel = vscode.window.createOutputChannel('Orchid');
@@ -41,13 +44,29 @@ export function activate(context: vscode.ExtensionContext): void {
   const projectIndex = new ProjectIndex();
   const graph = new DependencyGraph();
 
+  const byokClient = new ByokClient(context.secrets);
+  const licenseManager = new LicenseManager(context);
+
   const sidebarProvider = new SidebarProvider(context.extensionUri);
+  sidebarProvider.setLicenseStatus(licenseManager.getStatus());
+  context.subscriptions.push(
+    licenseManager.onDidChange((status) => sidebarProvider.setLicenseStatus(status))
+  );
+
   const componentTreeProvider = new ComponentTreeProvider();
+  const graphWebviewProvider = new GraphWebviewProvider(
+    context.extensionUri,
+    projectIndex,
+    graph,
+    configService
+  );
+
   const semanticIndexer = new SemanticIndexer(
     metadataStore,
     configService,
     outputChannel,
-    sidebarProvider
+    sidebarProvider,
+    byokClient
   );
 
   const analyzer = new RepositoryAnalyzer(
@@ -75,7 +94,8 @@ export function activate(context: vscode.ExtensionContext): void {
     projectIndex,
     graph,
     configService,
-    outputChannel
+    outputChannel,
+    byokClient
   );
   chatParticipant.register(context);
 
@@ -87,7 +107,11 @@ export function activate(context: vscode.ExtensionContext): void {
     graph,
     sidebarProvider,
     componentTreeProvider,
-    semanticIndexer
+    semanticIndexer,
+    graphWebviewProvider,
+    configService,
+    byokClient,
+    licenseManager
   );
 
   if (primaryFolder) {
@@ -138,6 +162,7 @@ export function activate(context: vscode.ExtensionContext): void {
               sidebarProvider.setProjectMetadata(projectMeta);
             }
             componentTreeProvider.setProjectIndex(projectIndex, folder.uri.fsPath);
+            graphWebviewProvider.refresh();
           }
         } catch (err) {
           outputChannel.appendLine(

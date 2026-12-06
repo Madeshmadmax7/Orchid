@@ -1,10 +1,11 @@
 {
   "name": "orchid",
   "displayName": "Orchid",
-  "description": "Local AST indexing, dependency graph, and smart AI context compression for VS Code.",
-  "version": "0.2.0",
+  "description": "Local AST dependency graph, blast-radius auditor, smart context packager, and local MCP server for AI coding workflows.",
+  "version": "0.3.0",
   "publisher": "orchid-dev",
   "license": "MIT",
+  "icon": "resources/icon.png",
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -15,13 +16,18 @@
   ],
   "keywords": [
     "ai",
+    "mcp",
     "context",
     "codebase",
     "ast",
     "dependency-graph",
     "architecture",
+    "blast-radius",
     "python",
-    "typescript"
+    "typescript",
+    "go",
+    "rust",
+    "java"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -29,6 +35,29 @@
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "orchid.openStudio",
+        "title": "Open Architecture Studio",
+        "category": "Orchid",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "orchid.copySmartContext",
+        "title": "Copy Smart Context Pack",
+        "category": "Orchid",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "orchid.copyFileContext",
+        "title": "Orchid: Copy File Dependency Context",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "orchid.copyMcpConfig",
+        "title": "Copy Local MCP Server Config",
+        "category": "Orchid",
+        "icon": "$(plug)"
+      },
       {
         "command": "orchid.analyzeProject",
         "title": "Analyze Project",
@@ -46,6 +75,26 @@
         "title": "Enrich Summaries with AI",
         "category": "Orchid",
         "icon": "$(sparkle)"
+      },
+      {
+        "command": "orchid.setByokApiKey",
+        "title": "Set BYOK API Key",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.clearByokApiKey",
+        "title": "Clear BYOK API Key",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.activateLicense",
+        "title": "Activate Pro License",
+        "category": "Orchid"
+      },
+      {
+        "command": "orchid.deactivateLicense",
+        "title": "Deactivate Pro License",
+        "category": "Orchid"
       },
       {
         "command": "orchid.clearCache",
@@ -102,6 +151,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "orchid.openStudio",
+          "when": "view == orchid.components",
+          "group": "navigation"
+        },
+        {
           "command": "orchid.analyzeProject",
           "when": "view == orchid.components",
           "group": "navigation"
@@ -110,6 +164,12 @@
           "command": "orchid.reindexChanged",
           "when": "view == orchid.components",
           "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "orchid.copyFileContext",
+          "group": "7_orchid@1"
         }
       ]
     },
@@ -187,10 +247,26 @@
           },
           "description": "Custom regex path rules mapping files to component types."
         },
+        "orchid.ai.provider": {
+          "type": "string",
+          "enum": ["auto", "vscode-lm", "openai-compatible", "anthropic", "gemini"],
+          "default": "auto",
+          "description": "AI provider backend for @orchid and AI enrichment. 'auto' prefers VS Code LM and falls back to BYOK."
+        },
+        "orchid.ai.byok.baseUrl": {
+          "type": "string",
+          "default": "https://api.openai.com/v1",
+          "description": "Base URL for OpenAI-compatible BYOK providers (OpenAI, OpenRouter, Groq, local Ollama)."
+        },
+        "orchid.ai.byok.model": {
+          "type": "string",
+          "default": "gpt-4o-mini",
+          "description": "Model name used for BYOK requests."
+        },
         "orchid.ai.semanticIndexing.enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Automatically enrich missing file/symbol summaries using a VS Code language model after indexing."
+          "description": "Automatically enrich missing file/symbol summaries using a language model after indexing."
         },
         "orchid.ai.semanticIndexing.throttleMs": {
           "type": "number",
@@ -275,6 +351,22 @@
           "minimum": 1,
           "maximum": 12,
           "description": "Maximum hop depth for TRACE path discovery in the dependency graph."
+        },
+        "orchid.license.provider": {
+          "type": "string",
+          "enum": ["lemonsqueezy", "gumroad", "custom"],
+          "default": "lemonsqueezy",
+          "description": "License validation backend for Orchid Pro."
+        },
+        "orchid.license.productId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional product ID verified against the licensing provider."
+        },
+        "orchid.license.verificationUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom REST endpoint URL for license key validation."
         }
       }
     }

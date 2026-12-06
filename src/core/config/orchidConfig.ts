@@ -8,6 +8,15 @@
 
 import { ComponentType } from '../types';
 
+export type AiProviderMode =
+  | 'auto'
+  | 'vscode-lm'
+  | 'openai-compatible'
+  | 'anthropic'
+  | 'gemini';
+
+export type LicenseProviderMode = 'lemonsqueezy' | 'gumroad' | 'custom';
+
 export type StorageMode = 'extension' | 'workspace';
 
 export interface CustomComponentRule {
@@ -41,6 +50,9 @@ export interface OrchidConfig {
     customComponentRules: CustomComponentRule[];
   };
   ai: {
+    provider: AiProviderMode;
+    byokBaseUrl: string;
+    byokModel: string;
     semanticIndexingEnabled: boolean;
     semanticThrottleMs: number;
     semanticMaxSnippetLines: number;
@@ -51,6 +63,11 @@ export interface OrchidConfig {
     maxEditIterations: number;
     autoShowDebugOutput: boolean;
     modelTierRules: ModelTierRule[];
+  };
+  license: {
+    provider: LicenseProviderMode;
+    productId: string;
+    verificationUrl: string;
   };
   retrieval: {
     maxResults: number;
@@ -127,6 +144,9 @@ export const DEFAULT_ORCHID_CONFIG: OrchidConfig = {
     customComponentRules: [],
   },
   ai: {
+    provider: 'auto',
+    byokBaseUrl: 'https://api.openai.com/v1',
+    byokModel: 'gpt-4o-mini',
     semanticIndexingEnabled: false,
     semanticThrottleMs: 350,
     semanticMaxSnippetLines: 45,
@@ -137,6 +157,11 @@ export const DEFAULT_ORCHID_CONFIG: OrchidConfig = {
     maxEditIterations: 8,
     autoShowDebugOutput: false,
     modelTierRules: [],
+  },
+  license: {
+    provider: 'lemonsqueezy',
+    productId: '',
+    verificationUrl: '',
   },
   retrieval: {
     maxResults: 50,
@@ -168,6 +193,7 @@ export function resolveOrchidConfig(overrides?: PartialOrchidConfig): OrchidConf
         ...DEFAULT_ORCHID_CONFIG.ai,
         modelTierRules: [...DEFAULT_ORCHID_CONFIG.ai.modelTierRules],
       },
+      license: { ...DEFAULT_ORCHID_CONFIG.license },
       retrieval: {
         ...DEFAULT_ORCHID_CONFIG.retrieval,
         customSynonyms: { ...DEFAULT_ORCHID_CONFIG.retrieval.customSynonyms },
@@ -202,6 +228,10 @@ export function resolveOrchidConfig(overrides?: PartialOrchidConfig): OrchidConf
       modelTierRules: overrides.ai?.modelTierRules
         ? [...overrides.ai.modelTierRules]
         : [...DEFAULT_ORCHID_CONFIG.ai.modelTierRules],
+    },
+    license: {
+      ...DEFAULT_ORCHID_CONFIG.license,
+      ...overrides.license,
     },
     retrieval: {
       ...DEFAULT_ORCHID_CONFIG.retrieval,

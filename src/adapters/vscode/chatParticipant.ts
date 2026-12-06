@@ -23,6 +23,7 @@ import { CallFrequencyAnalyzer } from '../../core/retrieval/callFrequencyAnalyze
 import { PromptBuilder, extractAssistantTurnText } from './promptBuilder';
 import { ModelSelector } from './modelSelector';
 import { ConfigService } from './configService';
+import { ByokClient, ByokChatMessage } from './byokClient';
 
 let lastTokenReport: string | undefined;
 
@@ -37,7 +38,8 @@ export class ChatParticipant {
     private projectIndex: ProjectIndex,
     private graph: DependencyGraph,
     private configService: ConfigService,
-    outputChannel?: vscode.OutputChannel
+    outputChannel?: vscode.OutputChannel,
+    private byokClient?: ByokClient
   ) {
     this.outputChannel = outputChannel ?? vscode.window.createOutputChannel('Orchid');
   }
@@ -139,13 +141,82 @@ export class ChatParticipant {
       response.markdown('---\n\n');
     }
 
-    // Select model dynamically before prompt compression so budget adapts to model capacity
-    const modelResult = await ModelSelector.selectForTask(
-      parsedQuery.intent,
-      request.prompt,
-      this.outputChannel,
-      config.ai
-    );
+    const useExplicitByok =
+      config.ai.provider === 'openai-compatible' ||
+      config.ai.provider === 'anthropic' ||
+      config.ai.provider === 'gemini';
+
+    // Select VS Code LM model unless explicit BYOK is requested
+    const modelResult = useExplicitByok
+      ? null
+      : await ModelSelector.selectForTask(
+          parsedQuery.intent,
+          request.prompt,
+          this.outputChannel,
+          config.ai
+        );
+
+    const canFallbackByok =
+      !modelResult &&
+      config.ai.provider !== 'vscode-lm' &&
+      this.byokClient &&
+      (await this.byokClient.isConfigured(config.ai));
+
+    if (useExplicitByok || canFallbackByok) {
+      if (!this.byokClient) {
+        response.markdown('⚠️ BYOK client not initialized.');
+        return {};
+      }
+      const byokBudget = config.ai.maxContextTokens;
+      const { compressionResult } = promptBuilder.buildPrompt(
+        request,
+        context,
+        rankedContexts,
+        parsedQuery.intent,
+        byokBudget
+      );
+      this.recordTokenReport(
+        request.prompt,
+        parsedQuery.intent,
+        `BYOK (${config.ai.provider}/${config.ai.byokModel})`,
+        'byok',
+        usedFiles,
+        compressionResult,
+        byokBudget,
+        config.ai.autoShowDebugOutput
+      );
+
+      response.progress(`Using BYOK (${config.ai.byokModel})...`);
+      try {
+        const byokMsgs: ByokChatMessage[] = [
+          {
+            role: 'system',
+            content:
+              'You are Orchid, an expert software engineer grounded in the provided AST project context. Answer accurately and provide complete code blocks when modifications are requested.',
+          },
+        ];
+        for (const msg of context.history) {
+          if (msg instanceof vscode.ChatRequestTurn) {
+            byokMsgs.push({ role: 'user', content: msg.prompt });
+          } else if (msg instanceof vscode.ChatResponseTurn) {
+            const txt = extractAssistantTurnText(msg);
+            if (txt) byokMsgs.push({ role: 'assistant', content: txt });
+          }
+        }
+        byokMsgs.push({
+          role: 'user',
+          content: `=== PROJECT CONTEXT ===\n${compressionResult.text}\n=======================\n\nQuestion:\n${request.prompt}`,
+        });
+
+        const { text } = await this.byokClient.sendChat(byokMsgs, config.ai, token);
+        response.markdown(text);
+      } catch (err) {
+        response.markdown(
+          `\n\n*BYOK error: ${err instanceof Error ? err.message : String(err)}*`
+        );
+      }
+      return { metadata: { retrievedContexts: rankedContexts.length } };
+    }
 
     const effectiveBudget = modelResult?.effectiveContextBudget ?? config.ai.maxContextTokens;
     const { messages, compressionResult } = promptBuilder.buildPrompt(
@@ -156,44 +227,20 @@ export class ChatParticipant {
       effectiveBudget
     );
 
-    // Honest Token Report: compare against actual retrieved raw files AND indexed workspace bytes
-    let retrievedFilesChars = 0;
-    for (const filePath of usedFiles) {
-      const meta = this.projectIndex.getFile(filePath);
-      if (meta) {
-        retrievedFilesChars += meta.charCount ?? meta.loc * 35;
-      }
-    }
-    const rawFilesTokens = Math.ceil(retrievedFilesChars / 4);
-    const finalTokens = compressionResult.tokenCount;
-    const candidateTokens = compressionResult.candidateTokenCount;
-    const reductionPct =
-      rawFilesTokens > 0
-        ? (((rawFilesTokens - finalTokens) / rawFilesTokens) * 100).toFixed(1)
-        : '0.0';
-
-    const report =
-      `ORCHID CONTEXT REPORT\n\n` +
-      `Query: "${request.prompt}"\n` +
-      `Intent: ${parsedQuery.intent}\n` +
-      `Model: ${modelResult?.label ?? 'None'} (${modelResult?.tier ?? 'n/a'})\n` +
-      `Raw Retrieved Files (if sent whole): ${retrievedFilesChars} chars (~${rawFilesTokens} tokens)\n` +
-      `Orchid Candidate Pre-Compression: ~${candidateTokens} tokens\n` +
-      `Orchid Emitted Context: ${compressionResult.text.length} chars (~${finalTokens} tokens)\n` +
-      `Context Reduction vs Full Retrieved Files: ${reductionPct}%\n` +
-      `Files: ${compressionResult.filesConsidered} | Symbols Retrieved: ${compressionResult.symbolsRetrieved} | Included: ${compressionResult.symbolsIncluded}\n` +
-      `Levels: L1=${compressionResult.contextLevels.L1}, L2=${compressionResult.contextLevels.L2}, L3=${compressionResult.contextLevels.L3}\n` +
-      `Budget: ${effectiveBudget} tokens`;
-
-    lastTokenReport = report;
-    this.outputChannel.appendLine(`\n${report}\n`);
-    if (config.ai.autoShowDebugOutput) {
-      this.outputChannel.show(true);
-    }
+    this.recordTokenReport(
+      request.prompt,
+      parsedQuery.intent,
+      modelResult?.label ?? 'None',
+      modelResult?.tier ?? 'n/a',
+      usedFiles,
+      compressionResult,
+      effectiveBudget,
+      config.ai.autoShowDebugOutput
+    );
 
     if (!modelResult) {
       response.markdown(
-        '⚠️ No VS Code language model is currently available. Ensure an AI chat provider (e.g. GitHub Copilot) is active.'
+        '⚠️ No VS Code language model is available and no BYOK key is configured. Enable Copilot or run `Orchid: Set BYOK API Key`.'
       );
       return {};
     }
@@ -329,6 +376,50 @@ export class ChatParticipant {
     }
 
     return { metadata: { retrievedContexts: rankedContexts.length } };
+  }
+
+  private recordTokenReport(
+    prompt: string,
+    intent: string,
+    modelLabel: string,
+    tier: string,
+    usedFiles: Set<string>,
+    compressionResult: ReturnType<PromptBuilder['buildPrompt']>['compressionResult'],
+    budget: number,
+    autoShow: boolean
+  ): void {
+    let retrievedFilesChars = 0;
+    for (const filePath of usedFiles) {
+      const meta = this.projectIndex.getFile(filePath);
+      if (meta) {
+        retrievedFilesChars += meta.charCount ?? meta.loc * 35;
+      }
+    }
+    const rawFilesTokens = Math.ceil(retrievedFilesChars / 4);
+    const finalTokens = compressionResult.tokenCount;
+    const reductionPct =
+      rawFilesTokens > 0
+        ? (((rawFilesTokens - finalTokens) / rawFilesTokens) * 100).toFixed(1)
+        : '0.0';
+
+    const report =
+      `ORCHID CONTEXT REPORT\n\n` +
+      `Query: "${prompt}"\n` +
+      `Intent: ${intent}\n` +
+      `Model: ${modelLabel} (${tier})\n` +
+      `Raw Retrieved Files (if sent whole): ${retrievedFilesChars} chars (~${rawFilesTokens} tokens)\n` +
+      `Orchid Candidate Pre-Compression: ~${compressionResult.candidateTokenCount} tokens\n` +
+      `Orchid Emitted Context: ${compressionResult.text.length} chars (~${finalTokens} tokens)\n` +
+      `Context Reduction vs Full Retrieved Files: ${reductionPct}%\n` +
+      `Files: ${compressionResult.filesConsidered} | Symbols Retrieved: ${compressionResult.symbolsRetrieved} | Included: ${compressionResult.symbolsIncluded}\n` +
+      `Levels: L1=${compressionResult.contextLevels.L1}, L2=${compressionResult.contextLevels.L2}, L3=${compressionResult.contextLevels.L3}\n` +
+      `Budget: ${budget} tokens`;
+
+    lastTokenReport = report;
+    this.outputChannel.appendLine(`\n${report}\n`);
+    if (autoShow) {
+      this.outputChannel.show(true);
+    }
   }
 
   private async executeToolCall(

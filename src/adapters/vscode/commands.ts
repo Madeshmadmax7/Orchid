@@ -3,14 +3,21 @@
 // ============================================================================
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { RepositoryAnalyzer } from './repositoryAnalyzer';
 import { MetadataStore } from './metadataStore';
 import { ProjectIndex } from '../../core/knowledge/projectIndex';
 import { DependencyGraph } from '../../core/graph/dependencyGraph';
+import { ContextPackager, ContextPackFormat } from '../../core/packager/contextPackager';
+import { normalizePath } from '../../core/utils/fileUtils';
 import { SidebarProvider } from './sidebarProvider';
 import { ComponentTreeProvider } from './componentTreeProvider';
 import { SemanticIndexer } from './semanticIndexer';
+import { GraphWebviewProvider } from './graphWebviewProvider';
+import { ConfigService } from './configService';
+import { ByokClient } from './byokClient';
+import { LicenseManager } from './licenseManager';
 import { getLastTokenReport } from './chatParticipant';
 
 export function registerCommands(
@@ -21,8 +28,28 @@ export function registerCommands(
   graph: DependencyGraph,
   sidebarProvider: SidebarProvider,
   componentTreeProvider: ComponentTreeProvider,
-  semanticIndexer: SemanticIndexer
+  semanticIndexer: SemanticIndexer,
+  graphWebviewProvider: GraphWebviewProvider,
+  configService: ConfigService,
+  byokClient: ByokClient,
+  licenseManager: LicenseManager
 ): void {
+  const ensureProAccess = async (featureName: string): Promise<boolean> => {
+    const status = licenseManager.getStatus();
+    if (status.isProActive) {
+      return true;
+    }
+    const pick = await vscode.window.showInformationMessage(
+      `Orchid Pro is required for ${featureName} (your 14-day Pro trial has ended).`,
+      'Activate License'
+    );
+    if (pick === 'Activate License') {
+      await vscode.commands.executeCommand('orchid.activateLicense');
+      return licenseManager.getStatus().isProActive;
+    }
+    return false;
+  };
+
   // ── Analyze Project ─────────────────────────────────────────────────
   context.subscriptions.push(
     vscode.commands.registerCommand('orchid.analyzeProject', async () => {
@@ -65,6 +92,7 @@ export function registerCommands(
             projectIndex,
             workspaceFolder.uri.fsPath
           );
+          graphWebviewProvider.refresh();
 
           const errorMsg =
             result.errors.length > 0 ? ` (${result.errors.length} errors)` : '';
@@ -116,6 +144,7 @@ export function registerCommands(
           projectIndex,
           workspaceFolder.uri.fsPath
         );
+        graphWebviewProvider.refresh();
 
         vscode.window.showInformationMessage(
           `Orchid: Reindexed — ${result.updated} updated, ${result.unchanged} unchanged, ${result.removed} removed`
@@ -127,6 +156,198 @@ export function registerCommands(
       } finally {
         sidebarProvider.setIndexing(false);
       }
+    })
+  );
+
+  // ── Open Interactive Architecture Studio ────────────────────────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.openStudio', async () => {
+      if (!(await ensureProAccess('Architecture Studio'))) return;
+      const folder = await pickWorkspaceFolder();
+      if (!folder) return;
+      graphWebviewProvider.show(folder.uri.fsPath, 'graph');
+    })
+  );
+
+  // ── Copy Smart Context Pack (Task / Prompt) ─────────────────────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.copySmartContext', async () => {
+      if (!(await ensureProAccess('Smart Multi-File Context Packager'))) return;
+      const folder = await pickWorkspaceFolder();
+      if (!folder) return;
+
+      if (projectIndex.totalFiles === 0) {
+        vscode.window.showWarningMessage('Orchid: Run "Orchid: Analyze Project" first.');
+        return;
+      }
+
+      const query = await vscode.window.showInputBox({
+        prompt: 'What task or feature do you want AI context packaged for?',
+        placeHolder: 'e.g. Fix auth token validation or trace checkout to db',
+      });
+      if (!query) return;
+
+      const budgetPick = await vscode.window.showQuickPick(
+        [
+          { label: '4,000 tokens (Focused)', value: 4000 },
+          { label: '8,000 tokens (Balanced)', value: 8000 },
+          { label: '16,000 tokens (Deep)', value: 16000 },
+        ],
+        { placeHolder: 'Select context token budget' }
+      );
+      if (!budgetPick) return;
+
+      const formatPick = await vscode.window.showQuickPick(
+        [
+          { label: 'Markdown (ChatGPT / Copilot / Cursor)', value: 'markdown' as ContextPackFormat },
+          { label: 'XML (Claude / Structured Prompts)', value: 'xml' as ContextPackFormat },
+        ],
+        { placeHolder: 'Select output format' }
+      );
+      if (!formatPick) return;
+
+      const packager = new ContextPackager(projectIndex, graph, configService.getConfig());
+      const pack = packager.package({
+        query,
+        maxTokens: budgetPick.value,
+        format: formatPick.value,
+        includeSnippets: true,
+        includeBlastRadius: true,
+        readSource: (rel) => safeReadWorkspaceFile(folder.uri.fsPath, rel),
+      });
+
+      await vscode.env.clipboard.writeText(pack.content);
+      vscode.window.showInformationMessage(
+        `Orchid: Copied ${pack.tokenCount}-token ${pack.format.toUpperCase()} context (${pack.reductionPct}% reduction, ${pack.snippetCount} snippet(s)).`
+      );
+    })
+  );
+
+  // ── Copy File Context (Free tier single-file + neighbors) ───────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      'orchid.copyFileContext',
+      async (resource?: vscode.Uri) => {
+        const folder = await pickWorkspaceFolder();
+        if (!folder) return;
+
+        const targetUri =
+          resource instanceof vscode.Uri
+            ? resource
+            : vscode.window.activeTextEditor?.document.uri;
+
+        if (!targetUri) {
+          vscode.window.showWarningMessage('Orchid: Open or select a file first.');
+          return;
+        }
+
+        const relPath = normalizePath(
+          path.relative(folder.uri.fsPath, targetUri.fsPath)
+        );
+        const packager = new ContextPackager(projectIndex, graph, configService.getConfig());
+        const pack = packager.package({
+          targetFiles: [relPath],
+          maxTokens: 6000,
+          format: 'markdown',
+          includeSnippets: true,
+          includeBlastRadius: true,
+          readSource: (rel) => safeReadWorkspaceFile(folder.uri.fsPath, rel),
+        });
+
+        await vscode.env.clipboard.writeText(pack.content);
+        vscode.window.showInformationMessage(
+          `Orchid: Copied context slice for ${path.posix.basename(relPath)} (~${pack.tokenCount} tokens).`
+        );
+      }
+    )
+  );
+
+  // ── Copy Local MCP Config ───────────────────────────────────────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.copyMcpConfig', async () => {
+      if (!(await ensureProAccess('Local MCP Server'))) return;
+      const folder = await pickWorkspaceFolder();
+      if (!folder) return;
+
+      const mcpScript = path.join(context.extensionPath, 'dist', 'mcp-server.js');
+      const snippet = JSON.stringify(
+        {
+          mcpServers: {
+            orchid: {
+              command: 'node',
+              args: [mcpScript, '--workspace', folder.uri.fsPath],
+            },
+          },
+        },
+        null,
+        2
+      );
+
+      await vscode.env.clipboard.writeText(snippet);
+      vscode.window.showInformationMessage(
+        'Orchid: MCP server JSON config copied to clipboard. Paste into Claude Code, Cursor, or Antigravity MCP config.'
+      );
+    })
+  );
+
+  // ── BYOK API Key Management ─────────────────────────────────────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.setByokApiKey', async () => {
+      const key = await vscode.window.showInputBox({
+        prompt: 'Enter your OpenAI / OpenRouter / Anthropic / Gemini API key (stored in VS Code SecretStorage)',
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (!key) return;
+      await byokClient.setApiKey(key);
+      vscode.window.showInformationMessage(
+        'Orchid: BYOK API key saved securely. Configure "orchid.ai.provider" in Settings if needed.'
+      );
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.clearByokApiKey', async () => {
+      await byokClient.clearApiKey();
+      vscode.window.showInformationMessage('Orchid: BYOK API key removed.');
+    })
+  );
+
+  // ── Pro License Management ──────────────────────────────────────────
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.activateLicense', async () => {
+      const status = licenseManager.getStatus();
+      const key = await vscode.window.showInputBox({
+        prompt:
+          status.tier === 'pro'
+            ? `Orchid Pro is active (${status.keyPreview}). Enter a new key to replace it:`
+            : 'Enter your Orchid Pro license key:',
+        placeHolder: 'XXXX-XXXX-XXXX-XXXX',
+        ignoreFocusOut: true,
+      });
+      if (!key) return;
+
+      const result = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: 'Orchid: Validating license...',
+        },
+        async () =>
+          licenseManager.activateLicense(key, configService.getConfig().license)
+      );
+
+      if (result.ok) {
+        vscode.window.showInformationMessage(result.message);
+      } else {
+        vscode.window.showErrorMessage(`Orchid: ${result.message}`);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orchid.deactivateLicense', async () => {
+      await licenseManager.deactivateLicense();
+      vscode.window.showInformationMessage('Orchid: License removed from this device.');
     })
   );
 
@@ -168,6 +389,7 @@ export function registerCommands(
         graph.clear();
         sidebarProvider.clearData();
         componentTreeProvider.clearData();
+        graphWebviewProvider.refresh();
         vscode.window.showInformationMessage('Orchid: Index cleared.');
       } catch (err) {
         vscode.window.showErrorMessage(
@@ -251,6 +473,17 @@ export function registerCommands(
   );
 }
 
+function safeReadWorkspaceFile(wsRoot: string, relPath: string): string | undefined {
+  const full = path.resolve(wsRoot, relPath);
+  const rel = path.relative(wsRoot, full);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+  try {
+    return fs.readFileSync(full, 'utf-8');
+  } catch {
+    return undefined;
+  }
+}
+
 function getSymbolIconString(kind: string): string {
   const iconMap: Record<string, string> = {
     class: '$(symbol-class)',
@@ -277,7 +510,6 @@ async function pickWorkspaceFolder(): Promise<vscode.WorkspaceFolder | undefined
     return folders[0];
   }
 
-  // Prefer the workspace folder containing the currently active editor
   const activeUri = vscode.window.activeTextEditor?.document.uri;
   if (activeUri) {
     const activeFolder = vscode.workspace.getWorkspaceFolder(activeUri);

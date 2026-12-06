@@ -9,6 +9,8 @@ import {
   CustomComponentRule,
   ModelTierRule,
   StorageMode,
+  AiProviderMode,
+  LicenseProviderMode,
 } from '../../core/config/orchidConfig';
 
 export class ConfigService {
@@ -55,6 +57,9 @@ export class ConfigService {
         customComponentRules: cfg.get<CustomComponentRule[]>('analysis.customComponentRules'),
       },
       ai: {
+        provider: cfg.get<AiProviderMode>('ai.provider'),
+        byokBaseUrl: cfg.get<string>('ai.byok.baseUrl'),
+        byokModel: cfg.get<string>('ai.byok.model'),
         semanticIndexingEnabled: cfg.get<boolean>('ai.semanticIndexing.enabled'),
         semanticThrottleMs: cfg.get<number>('ai.semanticIndexing.throttleMs'),
         semanticMaxSnippetLines: cfg.get<number>('ai.semanticIndexing.maxSnippetLines'),
@@ -65,6 +70,11 @@ export class ConfigService {
         maxEditIterations: cfg.get<number>('ai.maxEditIterations'),
         autoShowDebugOutput: cfg.get<boolean>('ai.autoShowDebugOutput'),
         modelTierRules: cfg.get<ModelTierRule[]>('ai.modelTierRules'),
+      },
+      license: {
+        provider: cfg.get<LicenseProviderMode>('license.provider'),
+        productId: cfg.get<string>('license.productId'),
+        verificationUrl: cfg.get<string>('license.verificationUrl'),
       },
       retrieval: {
         maxResults: cfg.get<number>('retrieval.maxResults'),

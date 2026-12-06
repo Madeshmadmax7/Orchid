@@ -13,6 +13,7 @@ import { MetadataStore } from './metadataStore';
 import { SidebarProvider } from './sidebarProvider';
 import { ConfigService } from './configService';
 import { ModelSelector } from './modelSelector';
+import { ByokClient } from './byokClient';
 
 export class SemanticIndexer {
   private queue: FileMetadata[] = [];
@@ -27,7 +28,8 @@ export class SemanticIndexer {
     private metadataStore: MetadataStore,
     private configService: ConfigService,
     private outputChannel: vscode.OutputChannel,
-    private sidebarProvider?: SidebarProvider
+    private sidebarProvider?: SidebarProvider,
+    private byokClient?: ByokClient
   ) {}
 
   queueFiles(files: FileMetadata[], workspaceRoot?: vscode.Uri, force: boolean = false): void {
@@ -135,19 +137,19 @@ export class SemanticIndexer {
       }
 
       const aiCfg = this.configService.getConfig().ai;
-      const selection = await ModelSelector.selectForTask(
-        'GENERAL',
-        'summarize code symbol',
-        this.outputChannel,
-        aiCfg
-      );
+      const useExplicitByok =
+        aiCfg.provider === 'openai-compatible' ||
+        aiCfg.provider === 'anthropic' ||
+        aiCfg.provider === 'gemini';
 
-      if (!selection) {
-        this.outputChannel.appendLine(
-          `[SemanticIndexer] Skipped ${file.filePath}: no VS Code language model available.`
-        );
-        return;
-      }
+      const selection = useExplicitByok
+        ? null
+        : await ModelSelector.selectForTask(
+            'GENERAL',
+            'summarize code symbol',
+            this.outputChannel,
+            aiCfg
+          );
 
       const snippets = await this.readSnippets(file, workspaceRoot);
       const symbolNames = missingSymbols.map((s) => s.name).join(', ');
@@ -158,12 +160,29 @@ export class SemanticIndexer {
         `File: ${file.filePath} (${file.fileType})\n` +
         (snippets ? `Source Snippets:\n${snippets}` : `Symbols: ${symbolNames}`);
 
-      const messages = [vscode.LanguageModelChatMessage.User(prompt)];
-      const response = await selection.model.sendRequest(messages, {}, token);
-
       let responseText = '';
-      for await (const chunk of response.text) {
-        responseText += chunk;
+      if (selection) {
+        const messages = [vscode.LanguageModelChatMessage.User(prompt)];
+        const response = await selection.model.sendRequest(messages, {}, token);
+        for await (const chunk of response.text) {
+          responseText += chunk;
+        }
+      } else if (
+        aiCfg.provider !== 'vscode-lm' &&
+        this.byokClient &&
+        (await this.byokClient.isConfigured(aiCfg))
+      ) {
+        const res = await this.byokClient.sendChat(
+          [{ role: 'user', content: prompt }],
+          aiCfg,
+          token
+        );
+        responseText = res.text;
+      } else {
+        this.outputChannel.appendLine(
+          `[SemanticIndexer] Skipped ${file.filePath}: no VS Code LM or BYOK model available.`
+        );
+        return;
       }
 
       const cleanText = responseText.replace(/^```json\s*|```\s*$/g, '').trim();

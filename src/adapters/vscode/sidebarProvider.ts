@@ -8,6 +8,7 @@
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import { ProjectMetadata } from '../../core/types';
+import { LicenseStatus } from './licenseManager';
 
 export class SidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'orchid.overview';
@@ -15,6 +16,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private projectMetadata?: ProjectMetadata;
   private isIndexing = false;
+  private licenseStatus?: LicenseStatus;
   private lastAnalysisResult?: {
     fileCount: number;
     symbolCount: number;
@@ -54,9 +56,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         case 'clear':
           void vscode.commands.executeCommand('orchid.clearCache');
           break;
+        case 'studio':
+          void vscode.commands.executeCommand('orchid.openStudio');
+          break;
+        case 'copyContext':
+          void vscode.commands.executeCommand('orchid.copySmartContext');
+          break;
+        case 'copyMcp':
+          void vscode.commands.executeCommand('orchid.copyMcpConfig');
+          break;
+        case 'activateLicense':
+          void vscode.commands.executeCommand('orchid.activateLicense');
+          break;
       }
     });
 
+    this.updateView();
+  }
+
+  setLicenseStatus(status: LicenseStatus): void {
+    this.licenseStatus = status;
     this.updateView();
   }
 
@@ -134,7 +153,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       ? `${(this.lastAnalysisResult.durationMs / 1000).toFixed(1)}s`
       : '';
 
-    const palette = ['#3178c6', '#f7df1e', '#3572A5', '#61dafb', '#764abc'];
+    const palette = ['#3178c6', '#f7df1e', '#3572A5', '#00ADD8', '#DEA584', '#b07219', '#61dafb'];
+    const tierText = !this.licenseStatus
+      ? 'Pro Trial'
+      : this.licenseStatus.tier === 'pro'
+        ? 'Pro Active'
+        : this.licenseStatus.tier === 'trial'
+          ? `Pro Trial (${this.licenseStatus.trialDaysRemaining}d left)`
+          : 'Free Tier';
 
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -236,6 +262,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       : `<div class="section">
           <div class="section-title">Workspace</div>
           <div class="info-row">
+            <span class="info-label">Edition</span>
+            <span class="info-value">${this.escapeHtml(tierText)}</span>
+          </div>
+          <div class="info-row">
             <span class="info-label">Project</span>
             <span class="info-value">${this.escapeHtml(projectName)}</span>
           </div>
@@ -286,11 +316,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
 
         <div class="section">
+          <div class="section-title">Product Tools</div>
+          <button class="btn btn-primary" data-cmd="studio" ${this.isIndexing || !meta ? 'disabled' : ''}>Open Architecture Studio</button>
+          <button class="btn btn-secondary" data-cmd="copyContext" ${this.isIndexing || !meta ? 'disabled' : ''}>Copy Smart Context</button>
+          <button class="btn btn-secondary" data-cmd="copyMcp" ${this.isIndexing ? 'disabled' : ''}>Copy MCP Config</button>
+        </div>
+
+        <div class="section">
           <div class="section-title">Actions</div>
-          <button class="btn btn-primary" data-cmd="analyze" ${this.isIndexing ? 'disabled' : ''}>${this.isIndexing ? 'Analyzing...' : 'Analyze Project'}</button>
+          <button class="btn btn-secondary" data-cmd="analyze" ${this.isIndexing ? 'disabled' : ''}>${this.isIndexing ? 'Analyzing...' : 'Analyze Project'}</button>
           <button class="btn btn-secondary" data-cmd="reindex" ${this.isIndexing || !meta ? 'disabled' : ''}>Reindex Changed Files</button>
           <button class="btn btn-secondary" data-cmd="search" ${this.isIndexing || !meta ? 'disabled' : ''}>Search Symbols</button>
           <button class="btn btn-secondary" data-cmd="enrich" ${this.isIndexing || !meta ? 'disabled' : ''}>Enrich Summaries (AI)</button>
+          <button class="btn btn-secondary" data-cmd="activateLicense">${this.licenseStatus?.tier === 'pro' ? 'License Active' : 'Activate Pro License'}</button>
           <button class="btn btn-secondary" data-cmd="clear" ${this.isIndexing ? 'disabled' : ''}>Clear Index</button>
         </div>`
   }
