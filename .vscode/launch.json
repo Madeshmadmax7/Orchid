@@ -2,33 +2,34 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Extension (Sample Project)",
+      "name": "Run Extension (TS Fixture)",
       "type": "extensionHost",
       "request": "launch",
       "args": [
-        "${workspaceFolder}/sample-project",
+        "${workspaceFolder}/test/fixtures/ts-app",
         "--extensionDevelopmentPath=${workspaceFolder}"
       ],
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "preLaunchTask": "watch"
     },
     {
-      "name": "Run Extension (Current Workspace)",
+      "name": "Run Extension (Python Fixture)",
       "type": "extensionHost",
       "request": "launch",
       "args": [
+        "${workspaceFolder}/test/fixtures/python-app",
         "--extensionDevelopmentPath=${workspaceFolder}"
       ],
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "preLaunchTask": "watch"
     },
     {
-      "name": "Extension Tests",
+      "name": "Extension Integration Tests",
       "type": "extensionHost",
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "--extensionTestsPath=${workspaceFolder}/out/test/suite/index"
+        "--extensionTestsPath=${workspaceFolder}/out/test/integration/suite/index"
       ],
       "outFiles": ["${workspaceFolder}/out/**/*.js"],
       "preLaunchTask": "compile"
