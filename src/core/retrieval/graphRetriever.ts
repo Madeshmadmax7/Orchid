@@ -1,7 +1,5 @@
 // ============================================================================
-// Project Memory — Graph Retriever
-// ============================================================================
-// Retrieves related context by traversing the dependency graph.
+// Orchid — Graph Retriever
 // ============================================================================
 
 import { DependencyGraph } from '../graph/dependencyGraph';
@@ -15,75 +13,64 @@ export class GraphRetriever {
 
   constructor(
     private graph: DependencyGraph,
-    private projectIndex: ProjectIndex
+    private projectIndex: ProjectIndex,
+    private traceMaxDepth: number = 5
   ) {
     this.symbolResolver = new SymbolResolver(projectIndex);
   }
 
-  /**
-   * Retrieves contexts via graph expansion.
-   * For TRACE intent: finds the shortest path between source and target nodes.
-   * For other intents: BFS expansion from seed symbols.
-   */
   retrieve(query: RetrievalQuery): RetrievedContext[] {
-    // ── TRACE: structural path retrieval ────────────────────────────────
     if (query.intent === 'TRACE') {
       return this.retrievePath(query);
     }
 
     const contexts: RetrievedContext[] = [];
     const seen = new Set<string>();
-
-    // Map of seed node ID -> max depth to traverse
     const seedsWithDepth = new Map<string, number>();
 
-    // 1. Explicitly targeted files (1 hop)
+    // 1. Explicitly targeted files
     for (const targetFile of query.targetFiles) {
-      const allFiles = this.projectIndex.getAllFilePaths();
-      for (const path of allFiles) {
-        if (path.toLowerCase().endsWith(targetFile.toLowerCase())) {
-          seedsWithDepth.set(`file:${path}`, 1);
+      for (const filePath of this.projectIndex.getAllFilePaths()) {
+        if (filePath.toLowerCase().endsWith(targetFile.toLowerCase())) {
+          seedsWithDepth.set(`file:${filePath}`, 1);
         }
       }
     }
 
-    // 2. Explicitly targeted symbols (2 hops)
+    // 2. Explicitly targeted symbols
     for (const targetSymbol of query.targetSymbols) {
-      // Handle Class.method (e.g., PaymentService.verifyPayment)
       let searchName = targetSymbol;
       let parentFilter: string | undefined;
-      
+
       if (targetSymbol.includes('.')) {
         const parts = targetSymbol.split('.');
-        searchName = parts[parts.length - 1]; // last part is method name
-        parentFilter = parts[parts.length - 2]; // second to last is parent
+        searchName = parts[parts.length - 1];
+        parentFilter = parts[parts.length - 2];
       }
 
       const matches = this.projectIndex.getSymbol(searchName);
-      
       for (const match of matches) {
-        // If we extracted a parent from Class.method, ensure the file or symbol context matches it
         if (parentFilter) {
           const fileMeta = this.projectIndex.getFile(match.filePath);
           const parentLower = parentFilter.toLowerCase();
-          const hasParentContext = match.filePath.toLowerCase().includes(parentLower) || 
-                                   (fileMeta && fileMeta.symbols.some(s => s.name.toLowerCase().includes(parentLower)));
+          const hasParentContext =
+            match.filePath.toLowerCase().includes(parentLower) ||
+            (fileMeta &&
+              fileMeta.symbols.some((s) => s.name.toLowerCase().includes(parentLower)));
           if (!hasParentContext) continue;
         }
 
         const symbolId = `symbol:${match.symbolInfo.id}`;
         seedsWithDepth.set(symbolId, 2);
-        // For DEPENDENTS: traverse purely from the symbol — seeding the file would
-        // also traverse its own dependencies, polluting the candidate pool with source files.
-        // For other intents (including DEPENDENCIES): also seed the file for broader traversal.
-        const skipFileSeed = (query.intent === 'DEPENDENTS');
+
+        const skipFileSeed = query.intent === 'DEPENDENTS';
         if (!skipFileSeed && !seedsWithDepth.has(`file:${match.filePath}`)) {
           seedsWithDepth.set(`file:${match.filePath}`, 1);
         }
       }
     }
 
-    // 3. Keyword matches: moderately relevant symbols (1 hop)
+    // 3. Keyword matches
     for (const keyword of query.keywords) {
       const matches = this.projectIndex.searchSymbols(keyword);
       for (const match of matches) {
@@ -100,29 +87,32 @@ export class GraphRetriever {
         continue;
       }
 
-      // Add the seed itself, unless we only care about its neighbors
-      const skipSeedFile = (query.intent === 'DEPENDENTS' || query.intent === 'DEPENDENCIES');
+      const skipSeedFile =
+        query.intent === 'DEPENDENTS' || query.intent === 'DEPENDENCIES';
       if (seed.startsWith('file:')) {
         if (!skipSeedFile) {
           this.addFileContext(seed.replace('file:', ''), 1.0, contexts, seen);
         }
       } else if (seed.startsWith('symbol:')) {
-        // For DEPENDENTS/DEPENDENCIES, add the seed symbol itself at lower weight for context
-        // but NOT its file (the file is the source, not a neighbor)
-        this.addSymbolContext(seed.replace('symbol:', ''), skipSeedFile ? 0.5 : 1.0, contexts, seen);
+        this.addSymbolContext(
+          seed.replace('symbol:', ''),
+          skipSeedFile ? 0.5 : 1.0,
+          contexts,
+          seen
+        );
       }
 
-      // For most intents, we only traverse semantic/keyword matches (depth > 0).
-      // Depth-0 seeds have already been added as seed context above; skip edge traversal.
-      if (depth === 0) {
-        continue;
-      }
+      if (depth === 0) continue;
 
-      // Intent-aware traversal
-      if (query.intent === 'DEPENDENCIES' || query.intent === 'EXPLAIN' || query.intent === 'GENERAL' || query.intent === 'ERROR_VALIDATION') {
+      if (
+        query.intent === 'DEPENDENCIES' ||
+        query.intent === 'EXPLAIN' ||
+        query.intent === 'GENERAL' ||
+        query.intent === 'ERROR_VALIDATION'
+      ) {
         const deps = this.graph.getTransitiveDependencies(seed, depth);
         for (const dep of deps) {
-          const score = 0.8 - (0.1 * depth); // decay score
+          const score = 0.8 - 0.1 * depth;
           if (dep.startsWith('file:')) {
             this.addFileContext(dep.replace('file:', ''), score, contexts, seen);
           } else if (dep.startsWith('symbol:')) {
@@ -131,10 +121,17 @@ export class GraphRetriever {
         }
       }
 
-      if (query.intent === 'DEPENDENTS' || query.intent === 'CALLERS' || query.intent === 'USAGE' || query.intent === 'EXPLAIN' || query.intent === 'GENERAL' || query.intent === 'ERROR_VALIDATION') {
+      if (
+        query.intent === 'DEPENDENTS' ||
+        query.intent === 'CALLERS' ||
+        query.intent === 'USAGE' ||
+        query.intent === 'EXPLAIN' ||
+        query.intent === 'GENERAL' ||
+        query.intent === 'ERROR_VALIDATION'
+      ) {
         const dependents = this.graph.getTransitiveDependents(seed, depth);
         for (const dep of dependents) {
-          const score = 0.6 - (0.1 * depth); // decay score
+          const score = 0.6 - 0.1 * depth;
           if (dep.startsWith('file:')) {
             this.addFileContext(dep.replace('file:', ''), score, contexts, seen);
           } else if (dep.startsWith('symbol:')) {
@@ -145,14 +142,8 @@ export class GraphRetriever {
     }
 
     return contexts;
-
   }
 
-  /**
-   * TRACE path retrieval: finds the shortest structural path between source and target.
-   * Returns path nodes in order (source → ... → target) with decaying relevance scores.
-   * Falls back to BFS expansion from source if no direct path found.
-   */
   private retrievePath(query: RetrievalQuery): RetrievedContext[] {
     const contexts: RetrievedContext[] = [];
     const seen = new Set<string>();
@@ -160,31 +151,30 @@ export class GraphRetriever {
     const sourceSymbols = query.sourceSymbols ?? [];
     const targetSymbols = query.targetSymbols ?? [];
 
-    // Resolve source and target nodes
     const resolvedSources = this.symbolResolver.resolve(sourceSymbols, true);
     const resolvedTargets = this.symbolResolver.resolve(targetSymbols, true);
 
-    // If we have both endpoints, try graph path finding
     if (resolvedSources.length > 0 && resolvedTargets.length > 0) {
       const sourceId = resolvedSources[0].graphNodeId;
       const targetId = resolvedTargets[0].graphNodeId;
 
-      // Try exact symbol-to-symbol path
-      let path = this.graph.findPath(sourceId, targetId, 4);
+      let graphPath = this.graph.findPath(sourceId, targetId, this.traceMaxDepth);
 
-      // If not found, try via file nodes (file:source → file:target)
-      if (!path) {
+      if (!graphPath) {
         const srcFilePath = resolvedSources[0].location.filePath;
         const tgtFilePath = resolvedTargets[0].location.filePath;
-        path = this.graph.findPath(`file:${srcFilePath}`, `file:${tgtFilePath}`, 4);
+        graphPath = this.graph.findPath(
+          `file:${srcFilePath}`,
+          `file:${tgtFilePath}`,
+          this.traceMaxDepth
+        );
       }
 
-      if (path) {
-        // Return all nodes on the path with scores decaying from 1.0
-        const stepScore = 1.0 / path.length;
-        for (let i = 0; i < path.length; i++) {
-          const nodeId = path[i];
-          const score = 1.0 - (i * stepScore * 0.5); // gentle decay
+      if (graphPath) {
+        const stepScore = 1.0 / graphPath.length;
+        for (let i = 0; i < graphPath.length; i++) {
+          const nodeId = graphPath[i];
+          const score = 1.0 - i * stepScore * 0.5;
           if (nodeId.startsWith('symbol:')) {
             this.addSymbolContext(nodeId.replace('symbol:', ''), score, contexts, seen);
           } else if (nodeId.startsWith('file:')) {
@@ -195,11 +185,10 @@ export class GraphRetriever {
       }
     }
 
-    // Fallback: standard expansion from source symbols
-    const fallbackQuery = { ...query, intent: 'GENERAL' as const };
-    const sources = resolvedSources.length > 0
-      ? resolvedSources
-      : this.symbolResolver.resolve(query.targetSymbols, true);
+    const sources =
+      resolvedSources.length > 0
+        ? resolvedSources
+        : this.symbolResolver.resolve(query.targetSymbols, true);
 
     for (const resolved of sources) {
       this.addSymbolContext(resolved.location.symbolInfo.id, 0.8, contexts, seen);
@@ -216,42 +205,55 @@ export class GraphRetriever {
     return contexts;
   }
 
-  private addSymbolContext(symbolId: string, score: number, contexts: RetrievedContext[], seen: Set<string>): void {
+  private addSymbolContext(
+    symbolId: string,
+    score: number,
+    contexts: RetrievedContext[],
+    seen: Set<string>
+  ): void {
     const match = this.projectIndex.getSymbolById(symbolId);
     if (!match) return;
-    
+
     const id = `symbol:${match.symbolInfo.id}`;
     if (seen.has(id)) return;
     seen.add(id);
-    
+
     const fileMeta = this.projectIndex.getFile(match.filePath);
     contexts.push({
       id,
       type: 'symbol',
-      content: fileMeta ? generateSymbolSummary(match.symbolInfo, fileMeta.symbols) : match.symbolInfo.name, // Will be overridden by hybrid retriever if more detailed
+      content: fileMeta
+        ? generateSymbolSummary(match.symbolInfo, fileMeta.symbols, fileMeta)
+        : match.symbolInfo.name,
       relevanceScore: score,
       filePath: match.filePath,
       metadata: { kind: match.symbolInfo.kind },
       symbolInfo: match.symbolInfo,
-      fileMeta: fileMeta
+      fileMeta,
     });
   }
 
-  private addFileContext(filePath: string, score: number, contexts: RetrievedContext[], seen: Set<string>): void {
-    if (seen.has(filePath)) return;
-    
+  private addFileContext(
+    filePath: string,
+    score: number,
+    contexts: RetrievedContext[],
+    seen: Set<string>
+  ): void {
+    const id = `file:${filePath}`;
+    if (seen.has(id)) return;
+
     const fileMeta = this.projectIndex.getFile(filePath);
     if (!fileMeta) return;
 
-    seen.add(filePath);
+    seen.add(id);
     contexts.push({
-      id: `file:${filePath}`,
+      id,
       type: 'file',
       content: generateFileSummary(fileMeta),
       relevanceScore: score,
       filePath,
       metadata: { fileType: fileMeta.fileType },
-      fileMeta: fileMeta
+      fileMeta,
     });
   }
 }
