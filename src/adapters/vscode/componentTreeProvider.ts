@@ -1,33 +1,27 @@
 // ============================================================================
-// Project Memory — Component Tree Provider
+// Orchid — Component Tree Provider
 // ============================================================================
 // TreeDataProvider for the Component Explorer sidebar view.
-// Organizes files by component type, then shows symbols within each file.
+// Supports expanding Category -> File -> Parent Symbol -> Child Members.
 // ============================================================================
 
 import * as vscode from 'vscode';
-import { ComponentType, SymbolInfo, SymbolKind } from '../types';
-import { ProjectIndex, SymbolLocation } from '../knowledge/projectIndex';
+import * as path from 'path';
+import { ComponentType, SymbolInfo, SymbolKind } from '../../core/types';
+import { ProjectIndex } from '../../core/knowledge/projectIndex';
+import { normalizePath } from '../../core/utils/fileUtils';
 
-/**
- * Tree item types for the component explorer.
- */
 type TreeItemType = 'category' | 'file' | 'symbol';
 
-/**
- * Data associated with a tree item.
- */
 interface TreeItemData {
   type: TreeItemType;
   label: string;
   componentType?: ComponentType;
-  filePath?: string;
+  relativePath?: string;
+  absolutePath?: string;
   symbolInfo?: SymbolInfo;
 }
 
-/**
- * A tree item in the component explorer.
- */
 class ComponentTreeItem extends vscode.TreeItem {
   constructor(
     public readonly data: TreeItemData,
@@ -44,15 +38,18 @@ class ComponentTreeItem extends vscode.TreeItem {
       case 'file':
         this.iconPath = vscode.ThemeIcon.File;
         this.contextValue = 'file';
-        this.resourceUri = data.filePath
-          ? vscode.Uri.file(data.filePath)
+        this.resourceUri = data.absolutePath
+          ? vscode.Uri.file(data.absolutePath)
           : undefined;
-        this.description = data.filePath?.split('/').slice(0, -1).join('/');
-        if (data.filePath) {
+        if (data.relativePath) {
+          const dir = path.posix.dirname(normalizePath(data.relativePath));
+          this.description = dir === '.' ? '' : dir;
+        }
+        if (data.absolutePath) {
           this.command = {
             command: 'vscode.open',
             title: 'Open File',
-            arguments: [vscode.Uri.file(data.filePath)],
+            arguments: [vscode.Uri.file(data.absolutePath)],
           };
         }
         break;
@@ -61,19 +58,16 @@ class ComponentTreeItem extends vscode.TreeItem {
         this.iconPath = this.getSymbolIcon(data.symbolInfo!.kind);
         this.contextValue = 'symbol';
         this.description = this.getSymbolDescription(data.symbolInfo!);
-        if (data.filePath && data.symbolInfo) {
+        this.tooltip = data.symbolInfo!.summary ?? data.symbolInfo!.name;
+        if (data.absolutePath && data.symbolInfo) {
+          const line = Math.max(0, data.symbolInfo.startLine - 1);
           this.command = {
             command: 'vscode.open',
             title: 'Go to Symbol',
             arguments: [
-              vscode.Uri.file(data.filePath),
+              vscode.Uri.file(data.absolutePath),
               {
-                selection: new vscode.Range(
-                  data.symbolInfo.startLine - 1,
-                  0,
-                  data.symbolInfo.startLine - 1,
-                  0
-                ),
+                selection: new vscode.Range(line, 0, line, 0),
               },
             ],
           };
@@ -132,19 +126,12 @@ class ComponentTreeItem extends vscode.TreeItem {
     if (symbol.parameters) {
       desc += `(${symbol.parameters.length})`;
     }
-    if (symbol.isAsync) {
-      desc = `async ${desc}`;
-    }
-    if (symbol.isStatic) {
-      desc = `static ${desc}`;
-    }
+    if (symbol.isAsync) desc = `async ${desc}`;
+    if (symbol.isStatic) desc = `static ${desc}`;
     return desc;
   }
 }
 
-/**
- * Provides tree data for the Component Explorer.
- */
 export class ComponentTreeProvider
   implements vscode.TreeDataProvider<ComponentTreeItem>
 {
@@ -156,27 +143,18 @@ export class ComponentTreeProvider
   private projectIndex?: ProjectIndex;
   private workspaceRoot?: string;
 
-  /**
-   * Updates the data source and refreshes the tree.
-   */
   setProjectIndex(index: ProjectIndex, workspaceRoot: string): void {
     this.projectIndex = index;
     this.workspaceRoot = workspaceRoot;
     this.refresh();
   }
 
-  /**
-   * Clears the tree data.
-   */
   clearData(): void {
     this.projectIndex = undefined;
     this.workspaceRoot = undefined;
     this.refresh();
   }
 
-  /**
-   * Refreshes the tree view.
-   */
   refresh(): void {
     this._onDidChangeTreeData.fire();
   }
@@ -185,77 +163,80 @@ export class ComponentTreeProvider
     return element;
   }
 
-  getChildren(
-    element?: ComponentTreeItem
-  ): Thenable<ComponentTreeItem[]> {
+  getChildren(element?: ComponentTreeItem): Thenable<ComponentTreeItem[]> {
     if (!this.projectIndex) {
       return Promise.resolve([]);
     }
 
-    // Root level: component type categories
     if (!element) {
       return Promise.resolve(this.getCategories());
     }
 
-    // Category level: files of that type
     if (element.data.type === 'category' && element.data.componentType) {
+      return Promise.resolve(this.getFilesInCategory(element.data.componentType));
+    }
+
+    if (element.data.type === 'file' && element.data.relativePath) {
       return Promise.resolve(
-        this.getFilesInCategory(element.data.componentType)
+        this.getTopSymbolsInFile(
+          element.data.relativePath,
+          element.data.absolutePath!
+        )
       );
     }
 
-    // File level: symbols in that file
-    if (element.data.type === 'file' && element.data.filePath) {
-      return Promise.resolve(this.getSymbolsInFile(element.data.filePath));
+    if (
+      element.data.type === 'symbol' &&
+      element.data.relativePath &&
+      element.data.symbolInfo
+    ) {
+      return Promise.resolve(
+        this.getChildSymbols(
+          element.data.relativePath,
+          element.data.absolutePath!,
+          element.data.symbolInfo.name
+        )
+      );
     }
 
     return Promise.resolve([]);
   }
 
   private getCategories(): ComponentTreeItem[] {
-    if (!this.projectIndex) {
-      return [];
-    }
+    if (!this.projectIndex) return [];
 
     const dist = this.projectIndex.getComponentTypeDistribution();
-    const categories: ComponentTreeItem[] = [];
-
-    // Order categories by count (descending)
     const sortedTypes = Object.entries(dist)
       .filter(([, count]) => (count ?? 0) > 0)
       .sort(([, a], [, b]) => (b ?? 0) - (a ?? 0));
 
-    for (const [type, count] of sortedTypes) {
+    return sortedTypes.map(([type, count]) => {
       const label = `${this.formatTypeName(type as ComponentType)} (${count})`;
-      categories.push(
-        new ComponentTreeItem(
-          {
-            type: 'category',
-            label,
-            componentType: type as ComponentType,
-          },
-          vscode.TreeItemCollapsibleState.Collapsed
-        )
+      return new ComponentTreeItem(
+        {
+          type: 'category',
+          label,
+          componentType: type as ComponentType,
+        },
+        vscode.TreeItemCollapsibleState.Collapsed
       );
-    }
-
-    return categories;
+    });
   }
 
   private getFilesInCategory(type: ComponentType): ComponentTreeItem[] {
-    if (!this.projectIndex || !this.workspaceRoot) {
-      return [];
-    }
+    if (!this.projectIndex || !this.workspaceRoot) return [];
 
     const filePaths = this.projectIndex.getFilesByType(type);
-    return filePaths.map((fp) => {
-      const fileName = fp.split('/').pop() ?? fp;
-      const absolutePath = `${this.workspaceRoot}/${fp}`;
+    return filePaths.map((relPath) => {
+      const normalizedRel = normalizePath(relPath);
+      const fileName = path.posix.basename(normalizedRel);
+      const absPath = path.join(this.workspaceRoot!, normalizedRel);
       return new ComponentTreeItem(
         {
           type: 'file',
           label: fileName,
-          filePath: absolutePath,
+          relativePath: normalizedRel,
+          absolutePath: absPath,
           componentType: type,
         },
         vscode.TreeItemCollapsibleState.Collapsed
@@ -263,30 +244,16 @@ export class ComponentTreeProvider
     });
   }
 
-  private getSymbolsInFile(absolutePath: string): ComponentTreeItem[] {
-    if (!this.projectIndex || !this.workspaceRoot) {
-      return [];
-    }
-
-    // Convert absolute path back to relative
-    const relativePath = absolutePath
-      .replace(this.workspaceRoot + '/', '')
-      .replace(this.workspaceRoot + '\\', '');
+  private getTopSymbolsInFile(
+    relativePath: string,
+    absolutePath: string
+  ): ComponentTreeItem[] {
+    if (!this.projectIndex) return [];
     const file = this.projectIndex.getFile(relativePath);
-    if (!file) {
-      return [];
-    }
+    if (!file) return [];
 
-    // Show top-level symbols (exported or important ones)
     return file.symbols
-      .filter(
-        (s) =>
-          !s.parentSymbol ||
-          s.kind === 'class' ||
-          s.kind === 'function' ||
-          s.kind === 'react-component' ||
-          s.kind === 'interface'
-      )
+      .filter((s) => !s.parentSymbol)
       .map((symbol) => {
         const hasChildren = file.symbols.some(
           (s) => s.parentSymbol === symbol.name
@@ -299,12 +266,42 @@ export class ComponentTreeProvider
           {
             type: 'symbol',
             label,
-            filePath: absolutePath,
+            relativePath,
+            absolutePath,
             symbolInfo: symbol,
           },
           hasChildren
             ? vscode.TreeItemCollapsibleState.Collapsed
             : vscode.TreeItemCollapsibleState.None
+        );
+      });
+  }
+
+  private getChildSymbols(
+    relativePath: string,
+    absolutePath: string,
+    parentName: string
+  ): ComponentTreeItem[] {
+    if (!this.projectIndex) return [];
+    const file = this.projectIndex.getFile(relativePath);
+    if (!file) return [];
+
+    return file.symbols
+      .filter((s) => s.parentSymbol === parentName)
+      .map((symbol) => {
+        const label = symbol.parameters
+          ? `${symbol.name}(${symbol.parameters.map((p) => p.split(':')[0].trim()).join(', ')})`
+          : symbol.name;
+
+        return new ComponentTreeItem(
+          {
+            type: 'symbol',
+            label,
+            relativePath,
+            absolutePath,
+            symbolInfo: symbol,
+          },
+          vscode.TreeItemCollapsibleState.None
         );
       });
   }
