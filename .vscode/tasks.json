@@ -22,7 +22,7 @@
         "background": {
           "activeOnStart": true,
           "beginsPattern": "^\\[esbuild\\]",
-          "endsPattern": "^\\[esbuild\\] Watching for changes\\.\\.\\."
+          "endsPattern": "^\\[esbuild\\] Watching"
         }
       }
     },
