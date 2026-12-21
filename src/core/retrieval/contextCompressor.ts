@@ -20,6 +20,7 @@ const GRAPH_INTENTS = new Set<QueryIntent>([
   'EXPLAIN',
   'DEPENDENCIES',
   'DEPENDENTS',
+  'PROJECT_WIDE',
 ]);
 
 export class ContextCompressor {
@@ -182,7 +183,8 @@ export class ContextCompressor {
       ...file,
       hash: '',
       lastAnalyzed: 0,
-      imports: file.imports.filter((i) => !i.isUnused),
+      // Keep unused local imports visible (tagged in formatFile) so refactors don't break imports
+      imports: file.imports.filter((i) => !i.isUnused || i.isLocal),
       symbols: file.symbols.map((s) => this.stripSymbolMeta(s)),
     };
   }
@@ -238,18 +240,23 @@ export class ContextCompressor {
     }
 
     const localDeps = file.imports
-      .filter((i) => i.isLocal)
+      .filter((i) => i.isLocal && !i.isUnused)
+      .map((i) => i.source)
+      .join(', ');
+    const unusedLocalDeps = file.imports
+      .filter((i) => i.isLocal && i.isUnused)
       .map((i) => i.source)
       .join(', ');
 
     if (score < 0.8) {
       let out = `${file.summary || file.fileType} | Exports: ${exports}`;
       if (localDeps) out += ` | LocalDeps: ${localDeps}`;
+      if (unusedLocalDeps) out += ` | UnusedDeps: ${unusedLocalDeps}`;
       return out;
     }
 
     const externalDeps = file.imports
-      .filter((i) => !i.isLocal)
+      .filter((i) => !i.isLocal && !i.isUnused)
       .map((i) => i.source)
       .join(', ');
     const topSymbols = file.symbols
@@ -263,6 +270,7 @@ export class ContextCompressor {
 
     let out = `${file.summary || file.fileType} | Exports: ${exports}`;
     if (localDeps) out += ` | LocalDeps: ${localDeps}`;
+    if (unusedLocalDeps) out += ` | UnusedDeps: ${unusedLocalDeps}`;
     if (externalDeps) out += ` | Ext: ${externalDeps}`;
     if (topSymbols) out += ` | Symbols: ${topSymbols}`;
     return out;

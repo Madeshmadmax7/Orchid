@@ -61,30 +61,55 @@ export class HybridRetriever {
 
     const results = Array.from(merged.values());
 
-    // Broad Project Overview Fallback: only when retrieval finds nothing AND no explicit target was named
+    // Broad / Repo-Wide Overview Fallback:
+    // For PROJECT_WIDE refactors (e.g. "split into folders") or zero-match queries with no
+    // explicit target, return ALL indexed files sorted deterministically instead of 3 random files.
     const hasExplicitTarget =
       query.targetSymbols.length > 0 || query.targetFiles.length > 0;
-    if (results.length === 0 && !hasExplicitTarget && this.projectIndex) {
-      const allFiles = this.projectIndex.getAllFiles();
-      let fallbackFiles = allFiles.filter((f) => f.fileType === 'main');
-      if (fallbackFiles.length === 0) {
-        fallbackFiles = allFiles.slice(0, 3);
-      }
+    const isProjectWide = query.intent === 'PROJECT_WIDE' && !hasExplicitTarget;
 
-      for (const file of fallbackFiles) {
+    if ((isProjectWide || (results.length === 0 && !hasExplicitTarget)) && this.projectIndex) {
+      const existingFileIds = new Set(
+        results.filter((r) => r.type === 'file').map((r) => r.filePath)
+      );
+      const priorityRank = (t: string): number =>
+        t === 'main' ? 0 : t === 'controller' || t === 'gateway' || t === 'handler' ? 1 : t === 'service' ? 2 : 3;
+
+      const sortedFiles = this.projectIndex
+        .getAllFiles()
+        .slice()
+        .sort((a, b) => {
+          const pDiff = priorityRank(a.fileType) - priorityRank(b.fileType);
+          if (pDiff !== 0) return pDiff;
+          return a.filePath.localeCompare(b.filePath);
+        });
+
+      for (const file of sortedFiles) {
+        if (existingFileIds.has(file.filePath)) continue;
+        const score =
+          file.fileType === 'main'
+            ? 0.85
+            : priorityRank(file.fileType) <= 2
+              ? 0.72
+              : 0.6;
         results.push({
           id: `file:${file.filePath}`,
           type: 'file',
           content: generateFileSummary(file),
-          relevanceScore: 0.6,
+          relevanceScore: score,
           filePath: file.filePath,
-          metadata: { fileType: file.fileType },
+          metadata: { fileType: file.fileType, source: 'project-wide' },
           fileMeta: file,
         });
       }
     }
 
-    return results.sort((a, b) => b.relevanceScore - a.relevanceScore);
+    return results.sort((a, b) => {
+      if (b.relevanceScore !== a.relevanceScore) {
+        return b.relevanceScore - a.relevanceScore;
+      }
+      return a.filePath.localeCompare(b.filePath);
+    });
   }
 
   private mergeContext(

@@ -99,7 +99,7 @@ export class QueryRouter {
     }
 
     const { intent, sourceSymbols: traceSrc, targetSymbols: traceTgt } =
-      this.detectIntentWithTrace(rawQuery, targetSymbols);
+      this.detectIntentWithTrace(rawQuery, targetSymbols, targetFiles);
 
     if (intent === 'TRACE' && traceSrc && traceTgt) {
       sourceSymbols = traceSrc;
@@ -126,13 +126,25 @@ export class QueryRouter {
 
   private detectIntentWithTrace(
     query: string,
-    extractedSymbols: string[]
+    extractedSymbols: string[],
+    extractedFiles: string[] = []
   ): {
     intent: QueryIntent;
     sourceSymbols?: string[];
     targetSymbols?: string[];
   } {
     const lower = query.toLowerCase();
+    const hasExplicitTarget = extractedSymbols.length > 0 || extractedFiles.length > 0;
+
+    // Broad repo-wide structural / reorganization / overview requests
+    if (
+      !hasExplicitTarget &&
+      /\b(reorganiz\w*|restructur\w*|split\b.*\bfolders?|separate\b.*\bfolders?|move\b.*\bfolders?|folder structure|directory structure|project structure|file layout|codebase overview|project overview|entire (?:project|repo|repository|codebase)|whole (?:project|repo|repository|codebase)|all files)\b/.test(
+        lower
+      )
+    ) {
+      return { intent: 'PROJECT_WIDE' };
+    }
 
     if (/(who|where).*calls|called by|where is.*called/.test(lower)) {
       return { intent: 'CALLERS' };
