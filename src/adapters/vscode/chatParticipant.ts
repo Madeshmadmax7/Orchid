@@ -24,6 +24,12 @@ import { PromptBuilder, extractAssistantTurnText } from './promptBuilder';
 import { ModelSelector } from './modelSelector';
 import { ConfigService } from './configService';
 import { ByokClient, ByokChatMessage } from './byokClient';
+import { RepositoryAnalyzer } from './repositoryAnalyzer';
+import { MetadataStore } from './metadataStore';
+import {
+  buildProjectManifest,
+  serializeManifestCompact,
+} from '../../core/knowledge/manifestBuilder';
 
 let lastTokenReport: string | undefined;
 
@@ -39,7 +45,9 @@ export class ChatParticipant {
     private graph: DependencyGraph,
     private configService: ConfigService,
     outputChannel?: vscode.OutputChannel,
-    private byokClient?: ByokClient
+    private byokClient?: ByokClient,
+    private analyzer?: RepositoryAnalyzer,
+    private metadataStore?: MetadataStore
   ) {
     this.outputChannel = outputChannel ?? vscode.window.createOutputChannel('Orchid');
   }
@@ -85,10 +93,24 @@ export class ChatParticipant {
     token: vscode.CancellationToken
   ): Promise<vscode.ChatResult> {
     if (this.projectIndex.totalFiles === 0) {
-      response.markdown(
-        '**Orchid has no indexed data yet.** Run `Orchid: Analyze Project` from the sidebar or Command Palette first.'
-      );
-      return {};
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (folder && this.analyzer) {
+        response.progress('First-time project indexing (creating manifest.json)...');
+        try {
+          await this.analyzer.analyzeProject(folder, token);
+        } catch (err) {
+          response.markdown(
+            `⚠️ Auto-indexing failed: ${err instanceof Error ? err.message : String(err)}. Run \`Orchid: Analyze Project\`.`
+          );
+          return {};
+        }
+      }
+      if (this.projectIndex.totalFiles === 0) {
+        response.markdown(
+          '**Orchid found no supported source files to index.** Open a workspace containing TS/JS/Python/Go/Rust/Java files.'
+        );
+        return {};
+      }
     }
 
     const config = this.configService.getConfig();
@@ -428,6 +450,17 @@ export class ChatParticipant {
   ): Promise<string> {
     const args = (call.input ?? {}) as Record<string, unknown>;
 
+    if (call.name === 'orchid_get_manifest') {
+      response.progress('Reading compact project manifest...');
+      const wsName = vscode.workspace.workspaceFolders?.[0]?.name ?? 'workspace';
+      const manifest = buildProjectManifest(wsName, this.projectIndex, this.graph);
+      const manifestPath = this.metadataStore?.getManifestPath();
+      return (
+        (manifestPath ? `// Manifest path: ${manifestPath}\n` : '') +
+        serializeManifestCompact(manifest)
+      );
+    }
+
     if (call.name === 'orchid_read_source') {
       response.progress(`Reading ${String(args.filePath ?? 'file')}...`);
       try {
@@ -546,6 +579,15 @@ export class ChatParticipant {
 
   private buildToolDefinitions(): vscode.LanguageModelChatTool[] {
     return [
+      {
+        name: 'orchid_get_manifest',
+        description:
+          'Fetch the compact persistent JSON manifest (all indexed file paths, component types, exports, active/unused local imports, and dependency edges). Call this first for repo-wide or refactoring tasks instead of reading dozens of files.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
       {
         name: 'orchid_read_source',
         description:

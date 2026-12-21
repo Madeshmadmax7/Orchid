@@ -16,6 +16,7 @@ import { DependencyGraph } from '../../core/graph/dependencyGraph';
 import { ArchitectureAuditor } from '../../core/graph/architectureAuditor';
 import { ContextPackager, ContextPackFormat } from '../../core/packager/contextPackager';
 import { ConfigService } from './configService';
+import { MetadataStore } from './metadataStore';
 import { normalizePath } from '../../core/utils/fileUtils';
 
 interface GraphPayloadNode {
@@ -42,7 +43,8 @@ export class GraphWebviewProvider {
     private readonly extensionUri: vscode.Uri,
     private readonly projectIndex: ProjectIndex,
     private readonly graph: DependencyGraph,
-    private readonly configService: ConfigService
+    private readonly configService: ConfigService,
+    private readonly metadataStore?: MetadataStore
   ) {}
 
   show(workspaceRoot?: string, initialTab: 'graph' | 'packager' | 'audit' = 'graph'): void {
@@ -222,6 +224,13 @@ export class GraphWebviewProvider {
       const includeSnippets = msg.includeSnippets !== false;
       const includeBlastRadius = msg.includeBlastRadius !== false;
 
+      const wsRootUri = this.workspaceRoot ? vscode.Uri.file(this.workspaceRoot) : undefined;
+      const wsName = this.workspaceRoot ? path.basename(this.workspaceRoot) : 'workspace';
+      const manifestPath = this.metadataStore?.getManifestPath(
+        wsRootUri,
+        this.configService.getConfig().storage.writeManifestToWorkspace
+      );
+
       const result = packager.package({
         query,
         targetFiles,
@@ -229,6 +238,8 @@ export class GraphWebviewProvider {
         format,
         includeSnippets,
         includeBlastRadius,
+        manifestPath,
+        projectName: wsName,
         readSource: (fp) => this.readSourceSafe(fp),
       });
 

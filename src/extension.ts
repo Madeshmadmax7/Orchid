@@ -58,7 +58,8 @@ export function activate(context: vscode.ExtensionContext): void {
     context.extensionUri,
     projectIndex,
     graph,
-    configService
+    configService,
+    metadataStore
   );
 
   const semanticIndexer = new SemanticIndexer(
@@ -95,7 +96,9 @@ export function activate(context: vscode.ExtensionContext): void {
     graph,
     configService,
     outputChannel,
-    byokClient
+    byokClient,
+    analyzer,
+    metadataStore
   );
   chatParticipant.register(context);
 

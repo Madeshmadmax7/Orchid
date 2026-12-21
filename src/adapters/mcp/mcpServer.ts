@@ -9,6 +9,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { OrchidConfig, DEFAULT_ORCHID_CONFIG } from '../../core/config/orchidConfig';
 import { ProjectIndex } from '../../core/knowledge/projectIndex';
+import {
+  buildProjectManifest,
+  serializeManifestCompact,
+} from '../../core/knowledge/manifestBuilder';
 import { DependencyGraph } from '../../core/graph/dependencyGraph';
 import { ArchitectureAuditor } from '../../core/graph/architectureAuditor';
 import { ContextPackager, ContextPackFormat } from '../../core/packager/contextPackager';
@@ -157,6 +161,12 @@ export class OrchidMcpServer {
     this.ensureIndexed(refresh);
 
     switch (name) {
+      case 'orchid_get_manifest': {
+        const wsName = path.basename(this.workspaceRoot);
+        const manifest = buildProjectManifest(wsName, this.index, this.graph);
+        return serializeManifestCompact(manifest);
+      }
+
       case 'orchid_search_symbols': {
         const query = String(args.query ?? '');
         const limit = typeof args.limit === 'number' ? Math.max(1, args.limit) : 25;
@@ -266,6 +276,17 @@ export class OrchidMcpServer {
 
   private getToolDefinitions() {
     return [
+      {
+        name: 'orchid_get_manifest',
+        description:
+          'Fetch the compact JSON project manifest (all indexed files, types, exports, active/unused local imports, and dependency edges) in one call.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            refresh: { type: 'boolean', description: 'Force re-scan of workspace files' },
+          },
+        },
+      },
       {
         name: 'orchid_search_symbols',
         description:

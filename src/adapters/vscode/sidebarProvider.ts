@@ -65,6 +65,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         case 'copyMcp':
           void vscode.commands.executeCommand('orchid.copyMcpConfig');
           break;
+        case 'exportManifest':
+          void vscode.commands.executeCommand('orchid.exportManifest');
+          break;
         case 'activateLicense':
           void vscode.commands.executeCommand('orchid.activateLicense');
           break;
@@ -319,6 +322,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           <div class="section-title">Product Tools</div>
           <button class="btn btn-primary" data-cmd="studio" ${this.isIndexing || !meta ? 'disabled' : ''}>Open Architecture Studio</button>
           <button class="btn btn-secondary" data-cmd="copyContext" ${this.isIndexing || !meta ? 'disabled' : ''}>Copy Smart Context</button>
+          <button class="btn btn-secondary" data-cmd="exportManifest" ${this.isIndexing ? 'disabled' : ''}>Export Manifest JSON</button>
           <button class="btn btn-secondary" data-cmd="copyMcp" ${this.isIndexing ? 'disabled' : ''}>Copy MCP Config</button>
         </div>
 

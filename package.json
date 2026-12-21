@@ -59,6 +59,12 @@
         "icon": "$(plug)"
       },
       {
+        "command": "orchid.exportManifest",
+        "title": "Export Compact Manifest (.orchid/manifest.json)",
+        "category": "Orchid",
+        "icon": "$(json)"
+      },
+      {
         "command": "orchid.analyzeProject",
         "title": "Analyze Project",
         "category": "Orchid",
@@ -181,6 +187,11 @@
           "enum": ["extension", "workspace"],
           "default": "extension",
           "description": "Where Orchid stores indexed project metadata: VS Code extension storage (keeps git clean) or .orchid/ inside the workspace."
+        },
+        "orchid.storage.writeManifestToWorkspace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also emit a compact .orchid/manifest.json inside the workspace root on every parse/reindex for external AI tools to reference."
         },
         "orchid.analysis.autoReindexOnSave": {
           "type": "boolean",
