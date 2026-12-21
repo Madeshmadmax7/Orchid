@@ -51,13 +51,22 @@ export function bootstrap() { return aFunc(); }
 
   test('packages Markdown and XML smart context within budget including source snippets', () => {
     const fixtureRoot = path.resolve(__dirname, '../../../test/fixtures/ts-app');
+    const relFiles: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.ts')) {
+          relFiles.push(path.relative(fixtureRoot, full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(fixtureRoot);
+
     const index = new ProjectIndex();
-    const metas = fs
-      .readdirSync(fixtureRoot)
-      .filter((f) => f.endsWith('.ts'))
-      .map((f) =>
-        analyzeFile(f, fs.readFileSync(path.join(fixtureRoot, f), 'utf8'), 'typescript')
-      );
+    const metas = relFiles.map((rel) =>
+      analyzeFile(rel, fs.readFileSync(path.join(fixtureRoot, rel), 'utf8'), 'typescript')
+    );
     index.build(metas);
     const graph = buildGraph(metas);
 
@@ -78,7 +87,7 @@ export function bootstrap() { return aFunc(); }
     assert.ok(mdPack.content.includes('Blast Radius'));
 
     const xmlPack = packager.package({
-      targetFiles: ['payment.service.ts'],
+      targetFiles: ['services/payment.service.ts'],
       maxTokens: 3000,
       format: 'xml',
       includeSnippets: true,
@@ -88,6 +97,6 @@ export function bootstrap() { return aFunc(); }
     assert.strictEqual(xmlPack.format, 'xml');
     assert.ok(xmlPack.content.startsWith('<orchid_context>'));
     assert.ok(xmlPack.content.includes('<source_snippets>'));
-    assert.ok(xmlPack.content.includes('payment.service.ts'));
+    assert.ok(xmlPack.content.includes('services/payment.service.ts'));
   });
 });

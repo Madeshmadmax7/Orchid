@@ -21,7 +21,25 @@ suite('Orchid Local MCP Server', () => {
       method: 'tools/list',
     });
     const tools = (listResp!.result as { tools: Array<{ name: string }> }).tools;
-    assert.strictEqual(tools.length, 5);
+    assert.strictEqual(tools.length, 6);
+    assert.ok(tools.some((t) => t.name === 'orchid_get_manifest'));
+
+    // Manifest
+    const manifestResp = await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: { name: 'orchid_get_manifest', arguments: {} },
+    });
+    const manifestText = (manifestResp!.result as { content: Array<{ text: string }> }).content[0].text;
+    const parsedManifest = JSON.parse(manifestText) as {
+      tree: string[];
+      files: Record<string, { d: string[]; u?: string[] }>;
+      edges: Array<[string, string]>;
+    };
+    assert.strictEqual(parsedManifest.tree.length, 14);
+    assert.ok(parsedManifest.files['services/refund.service.ts']?.u?.includes('./payment.service'));
+    assert.ok(parsedManifest.edges.length > 0);
 
     // Search symbols
     const searchResp = await server.handleRequest({

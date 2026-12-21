@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+- Added compact persistent JSON project manifest (`manifest.json`) generated automatically on every parse/reindex, with `orchid.exportManifest` command, sidebar button, `orchid.storage.writeManifestToWorkspace` setting, and `orchid_get_manifest` tool in `@orchid` and MCP.
+- Fixed repo-wide refactor prompts (e.g. splitting files into folders) by adding `PROJECT_WIDE` intent detection and returning all indexed files sorted deterministically instead of `allFiles.slice(0, 3)`.
+- Preserved unused local imports tagged as `UnusedDeps` in `architecture_map` and manifests so file moves never silently break imports.
+- Upgraded `ContextPackager` to emit `<coverage>`, `<manifest_ref>`, `<agent_hint>`, `<project_tree>`, and `<dependency_edges>` so AI tools have complete layout awareness without wasting discovery steps.
+- Added auto-indexing when running `@orchid` chat or Smart Context Packager on an unindexed workspace.
+- Aligned `.vscode/tasks.json` watch `endsPattern` with dual-bundle esbuild output so `F5` launches cleanly.
+
 ## 0.3.0
 - Added multi-language structural analyzers for **Go, Rust, and Java** alongside TypeScript, JavaScript, React, and Python.
 - Added **ArchitectureAuditor** (`analyzeImpact` blast radius, import cycle detection, unused imports, unreferenced exports, and coupling hotspots).

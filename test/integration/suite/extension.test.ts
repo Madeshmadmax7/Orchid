@@ -14,6 +14,7 @@ suite('Orchid Extension Host Integration', () => {
       'orchid.copySmartContext',
       'orchid.copyFileContext',
       'orchid.copyMcpConfig',
+      'orchid.exportManifest',
       'orchid.analyzeProject',
       'orchid.reindexChanged',
       'orchid.enrichWithAI',
