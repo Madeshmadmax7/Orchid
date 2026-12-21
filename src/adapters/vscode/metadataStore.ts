@@ -10,11 +10,13 @@ import * as vscode from 'vscode';
 import {
   FileMetadata,
   ProjectMetadata,
+  ProjectManifest,
   SerializedGraph,
   WORKSPACE_STORAGE_DIR,
   FILES_DIR,
   PROJECT_FILE,
   GRAPH_FILE,
+  MANIFEST_FILE,
 } from '../../core/types';
 import { StorageMode } from '../../core/config/orchidConfig';
 import { pathToStorageKey, normalizePath, computeHash } from '../../core/utils/fileUtils';
@@ -169,6 +171,50 @@ export class MetadataStore {
     } catch {
       return null;
     }
+  }
+
+  async saveManifest(
+    manifest: ProjectManifest,
+    alsoWriteWorkspace: boolean = false,
+    workspaceRootOverride?: vscode.Uri
+  ): Promise<vscode.Uri> {
+    await this.initialize();
+    const content = JSON.stringify(manifest);
+    const fileUri = vscode.Uri.joinPath(this.storageUri, MANIFEST_FILE);
+    await vscode.workspace.fs.writeFile(fileUri, Buffer.from(content, 'utf-8'));
+
+    const targetRoot = workspaceRootOverride ?? this.workspaceRoot;
+    if (alsoWriteWorkspace && targetRoot && this.mode !== 'workspace') {
+      const wsDir = vscode.Uri.joinPath(targetRoot, WORKSPACE_STORAGE_DIR);
+      try {
+        await vscode.workspace.fs.createDirectory(wsDir);
+      } catch {
+        // Directory may already exist
+      }
+      const wsManifestUri = vscode.Uri.joinPath(wsDir, MANIFEST_FILE);
+      await vscode.workspace.fs.writeFile(wsManifestUri, Buffer.from(content, 'utf-8'));
+      return wsManifestUri;
+    }
+
+    return fileUri;
+  }
+
+  async loadManifest(): Promise<ProjectManifest | null> {
+    const fileUri = vscode.Uri.joinPath(this.storageUri, MANIFEST_FILE);
+    try {
+      const data = await vscode.workspace.fs.readFile(fileUri);
+      return JSON.parse(Buffer.from(data).toString('utf-8')) as ProjectManifest;
+    } catch {
+      return null;
+    }
+  }
+
+  getManifestPath(workspaceRootOverride?: vscode.Uri, preferWorkspace: boolean = false): string {
+    const targetRoot = workspaceRootOverride ?? this.workspaceRoot;
+    if ((this.mode === 'workspace' || preferWorkspace) && targetRoot) {
+      return vscode.Uri.joinPath(targetRoot, WORKSPACE_STORAGE_DIR, MANIFEST_FILE).fsPath;
+    }
+    return vscode.Uri.joinPath(this.storageUri, MANIFEST_FILE).fsPath;
   }
 
   async clear(): Promise<void> {

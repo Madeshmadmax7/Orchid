@@ -19,6 +19,7 @@ import {
   parseTsConfigAliases,
 } from '../../core/analyzer/pathAliasResolver';
 import { ProjectIndex } from '../../core/knowledge/projectIndex';
+import { buildProjectManifest } from '../../core/knowledge/manifestBuilder';
 import { DependencyGraph } from '../../core/graph/dependencyGraph';
 import { buildGraph } from '../../core/graph/graphBuilder';
 import {
@@ -357,6 +358,16 @@ export class RepositoryAnalyzer {
         projectMeta.lastIncrementalUpdate = Date.now();
         await this.metadataStore.saveProjectMetadata(projectMeta);
         await this.metadataStore.saveGraph(this.graph.serialize());
+        const manifest = buildProjectManifest(
+          workspaceFolder.name,
+          this.projectIndex,
+          this.graph
+        );
+        await this.metadataStore.saveManifest(
+          manifest,
+          this.configService.getConfig().storage.writeManifestToWorkspace,
+          workspaceFolder.uri
+        );
 
         if (this.semanticIndexer && updatedFiles.length > 0) {
           this.semanticIndexer.queueFiles(updatedFiles, workspaceFolder.uri);
@@ -382,6 +393,16 @@ export class RepositoryAnalyzer {
     );
     await this.metadataStore.saveProjectMetadata(projectMeta);
     await this.metadataStore.saveGraph(this.graph.serialize());
+    const manifest = buildProjectManifest(
+      workspaceFolder.name,
+      this.projectIndex,
+      this.graph
+    );
+    await this.metadataStore.saveManifest(
+      manifest,
+      this.configService.getConfig().storage.writeManifestToWorkspace,
+      workspaceFolder.uri
+    );
   }
 
   async loadExistingData(): Promise<boolean> {

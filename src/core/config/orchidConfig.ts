@@ -32,6 +32,8 @@ export interface ModelTierRule {
 export interface OrchidConfig {
   storage: {
     mode: StorageMode;
+    /** When true, also writes a compact `.orchid/manifest.json` inside the workspace root */
+    writeManifestToWorkspace: boolean;
   };
   analysis: {
     autoReindexOnSave: boolean;
@@ -130,6 +132,7 @@ export const DEFAULT_EXCLUDE_FILE_PATTERNS: string[] = [
 export const DEFAULT_ORCHID_CONFIG: OrchidConfig = {
   storage: {
     mode: 'extension',
+    writeManifestToWorkspace: false,
   },
   analysis: {
     autoReindexOnSave: true,

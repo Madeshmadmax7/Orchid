@@ -43,6 +43,7 @@ export class ConfigService {
     return resolveOrchidConfig({
       storage: {
         mode: cfg.get<StorageMode>('storage.mode'),
+        writeManifestToWorkspace: cfg.get<boolean>('storage.writeManifestToWorkspace'),
       },
       analysis: {
         autoReindexOnSave: cfg.get<boolean>('analysis.autoReindexOnSave'),

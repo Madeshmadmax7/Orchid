@@ -274,6 +274,46 @@ export const WORKSPACE_STORAGE_DIR = '.orchid';
 export const FILES_DIR = 'files';
 export const PROJECT_FILE = 'project.json';
 export const GRAPH_FILE = 'graph.json';
+export const MANIFEST_FILE = 'manifest.json';
+
+/** Compact persistent JSON manifest entry for a single source file. */
+export interface ManifestFileEntry {
+  /** Component type */
+  t: ComponentType;
+  /** Short language tag */
+  l: Language;
+  /** Non-empty lines of code */
+  loc: number;
+  /** Symbol names (Class.method or top-level name) */
+  s: string[];
+  /** Exported names */
+  e: string[];
+  /** Active local import specifiers */
+  d: string[];
+  /** Unused local import specifiers (preserved for safe refactoring) */
+  u?: string[];
+  /** Optional deterministic or AI file summary */
+  sum?: string;
+}
+
+/** Single compact JSON project map generated on every parse/reindex. */
+export interface ProjectManifest {
+  version: string;
+  project: string;
+  generatedAt: number;
+  stats: {
+    files: number;
+    symbols: number;
+    edges: number;
+    loc: number;
+  };
+  /** Deterministically sorted workspace-relative file paths */
+  tree: string[];
+  /** Compact metadata keyed by workspace-relative path */
+  files: Record<string, ManifestFileEntry>;
+  /** Directed file-level IMPORTS edges [source, target] */
+  edges: Array<[string, string]>;
+}
 
 /** Extension -> language mappings */
 export const LANGUAGE_MAP: Record<string, Language> = {
@@ -316,6 +356,7 @@ export type QueryIntent =
   | 'ERROR_VALIDATION'
   | 'MODIFICATION'
   | 'TRACE'
+  | 'PROJECT_WIDE'
   | 'GENERAL';
 
 export interface RetrievalQuery {
