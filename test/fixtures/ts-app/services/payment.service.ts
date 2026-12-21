@@ -1,5 +1,5 @@
 import { checkAuth } from './auth.service';
-      import { db } from './db';
+      import { db } from '../db/db';
       /**
        * PaymentService handles creation and verification of payments.
        */

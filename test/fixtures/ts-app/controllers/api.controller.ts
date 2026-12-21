@@ -1,5 +1,5 @@
-import { PaymentService } from './payment.service';
-      import { RefundService } from './refund.service';
+import { PaymentService } from '../services/payment.service';
+      import { RefundService } from '../services/refund.service';
       
       /**
        * Controller for API endpoints.

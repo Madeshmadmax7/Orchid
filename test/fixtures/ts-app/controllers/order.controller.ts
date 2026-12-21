@@ -1,4 +1,4 @@
-import { OrderService } from './order.service';
+import { OrderService } from '../services/order.service';
       export class OrderController {
         private service = new OrderService();
         async create() {

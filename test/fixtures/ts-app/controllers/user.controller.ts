@@ -1,4 +1,4 @@
-import { UserService } from './user.service';
+import { UserService } from '../services/user.service';
       export class UserController {
         private userService = new UserService();
         async getUser() {
